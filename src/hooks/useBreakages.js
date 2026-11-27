@@ -17,21 +17,21 @@ const useBreakages = () => {
     declareBreakage: storeDeclareBreakage,
     repackagings,
     createRepackaging: storeCreateRepackaging,
-    categories,
-    addCategory,
+    refreshProducts,
   } = useStore();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const declareBreakage = useCallback(async (productId, quantity, reason) => {
+  const declareBreakage = useCallback(async (productId, quantity, reason, storeIdOverride = null) => {
     setLoading(true);
     setError(null);
     try {
-      // Build local record first to get all enriched fields (productName, storeId, etc.)
-      const record = storeDeclareBreakage(productId, quantity, reason);
+      const record = storeDeclareBreakage(productId, quantity, reason, storeIdOverride);
       if (record) {
-        await apiCreateBreakage(record);
+        const saved = await apiCreateBreakage(record);
+        await refreshProducts();
+        return saved || record;
       }
       return record;
     } catch (err) {
@@ -40,15 +40,23 @@ const useBreakages = () => {
     } finally {
       setLoading(false);
     }
-  }, [storeDeclareBreakage]);
+  }, [storeDeclareBreakage, refreshProducts]);
 
-  const createRepackaging = useCallback(async (brokenProductId, brokenQty, newProductName, newProductQty, defaultPrice) => {
+  const createRepackaging = useCallback(async (arg1, brokenQty, newProductName, newProductQty, defaultPrice, storeIdOverride = null) => {
     setLoading(true);
     setError(null);
     try {
-      const record = storeCreateRepackaging(brokenProductId, brokenQty, newProductName, newProductQty, defaultPrice);
+      const isBatchObj = arg1 && typeof arg1 === 'object' && !Array.isArray(arg1);
+      const effectiveDefaultPrice = isBatchObj ? arg1.defaultPrice : defaultPrice;
+      const record = storeCreateRepackaging(arg1, brokenQty, newProductName, newProductQty, defaultPrice, storeIdOverride);
       if (record) {
-        await apiCreateRepackaging(record);
+        const saved = await apiCreateRepackaging({
+          ...record,
+          ...(isBatchObj && Array.isArray(arg1.sources) ? { sources: arg1.sources } : {}),
+          defaultPrice: effectiveDefaultPrice,
+        });
+        await refreshProducts();
+        return saved || record;
       }
       return record;
     } catch (err) {
@@ -57,7 +65,7 @@ const useBreakages = () => {
     } finally {
       setLoading(false);
     }
-  }, [storeCreateRepackaging]);
+  }, [storeCreateRepackaging, refreshProducts]);
 
   return {
     breakages,

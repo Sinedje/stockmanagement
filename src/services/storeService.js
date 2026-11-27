@@ -3,7 +3,7 @@
  * Stores, transfers, stock entries, and inventory API calls.
  */
 import api from './api';
-import { hasSupabaseSession, fetchStores as sbStores, fetchTransfers as sbTransfers, fetchStockEntries as sbStockEntries , createStore as sbCreateStore, updateStore as sbUpdateStore, deleteStore as sbDeleteStore, createTransfer as sbCreateTransfer, receiveTransfer as sbReceiveTransfer, createStockEntry as sbCreateStockEntry } from './supabaseData';
+import { hasSupabaseSession, fetchStores as sbStores, fetchTransfers as sbTransfers, fetchStockEntries as sbStockEntries , createStore as sbCreateStore, updateStore as sbUpdateStore, deleteStore as sbDeleteStore, createTransfer as sbCreateTransfer, receiveTransfer as sbReceiveTransfer, createStockEntry as sbCreateStockEntry, cancelStockEntry as sbCancelStockEntry } from './supabaseData';
 
 const simulateDelay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,4 +97,14 @@ export const createStockEntry = async (entryData) => {
   }
   await simulateDelay();
   return { ...entryData, id: Date.now() };
+};
+
+export const cancelStockEntry = async (entryId, meta = {}) => {
+  if (await hasSupabaseSession()) return sbCancelStockEntry(entryId, meta);
+  if (import.meta.env.VITE_API_URL) {
+    const response = await api.patch(`/stock-entries/${entryId}/cancel`, meta);
+    return response.data;
+  }
+  await simulateDelay();
+  return { id: entryId, status: 'cancelled', ...meta };
 };

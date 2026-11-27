@@ -11,11 +11,14 @@ import Cart from '../components/cashier/Cart';
 import PaymentModal from '../components/cashier/PaymentModal';
 import ClosureHistory from '../components/common/ClosureHistory';
 import StockEntryPanel from '../components/manager/StockEntryPanel';
+import TransferManager from '../components/manager/TransferManager';
+import BreakagePanel from '../components/manager/BreakagePanel';
 import ReleaseNotes from '../components/manager/ReleaseNotes';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
-import { AlertOutlined, BarChartOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, PlusSquareOutlined, ProfileOutlined, ShoppingCartOutlined, TeamOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { AlertOutlined, BarChartOutlined, DropboxOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, PlusSquareOutlined, ProfileOutlined, ShoppingCartOutlined, SwapOutlined, TeamOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { formatPrice } from '../context/StoreContext';
-import { useSales } from '../hooks';
+import { useAuth } from '../context/AuthContext';
+import { useSales, useStores } from '../hooks';
 
 const sidebarItems = [
   { id: 'invoice', label: 'Facturation', icon: FileTextOutlined },
@@ -25,7 +28,9 @@ const sidebarItems = [
   { id: 'customers', labelKey: 's.liste_des_clients', icon: TeamOutlined },
   { id: 'products', labelKey: 's.liste_des_articles', icon: InboxOutlined },
   { id: 'catalog', labelKey: 's.catalogue_entrees', icon: PlusSquareOutlined },
-  { id: 'report', label: 'Bilan financier', icon: BarChartOutlined },
+  { id: 'transfers', label: 'Transferts inter-magasins', icon: SwapOutlined },
+  { id: 'breakage', label: 'Casses & reconditionnement', icon: DropboxOutlined },
+  { id: 'report', label: 'Bilan de caisse', icon: BarChartOutlined },
   { id: 'history', labelKey: 's.liste_des_bilans', icon: HistoryOutlined },
 ];
 
@@ -34,9 +39,16 @@ const SECTIONS = sidebarItems.flatMap(n => n.children ? n.children.map(c => c.id
 
 const CashierPOS = () => {
   const t = useT();
+  const { currentUser } = useAuth();
   const [activeTab, setActiveTab] = useSectionRoute(SECTIONS, 'invoice');
   const [showPayment, setShowPayment] = useState(false);
   const { cart, cartTotal } = useSales();
+  const { transfers = [], activeStoreId } = useStores();
+
+  const myStoreId = currentUser?.storeId || activeStoreId;
+  const pendingIncomingTransfers = transfers.filter(
+    tr => String(tr.toStoreId) === String(myStoreId) && tr.status === 'in_transit'
+  ).length;
 
   const CartSummary = () => (
     <div className="flex items-center gap-4">
@@ -60,7 +72,9 @@ const CashierPOS = () => {
     customers: t('s.liste_des_clients'),
     products: t('s.liste_des_articles'),
     catalog: t('s.catalogue_entrees_de_stock'),
-    report: 'Bilan Financier',
+    transfers: 'Transferts inter-magasins',
+    breakage: 'Casses & reconditionnement',
+    report: 'Bilan de Caisse',
     history: t('s.historique_des_bilans'),
   };
   const subtitles = {
@@ -71,13 +85,19 @@ const CashierPOS = () => {
     customers: 'Gérez vos clients et consultez leur historique d\'achats',
     products: t('s.consultez_les_stocks_disponibles_par_magasin'),
     catalog: t('s.gerez_le_catalogue_et_receptionnez_la_marcha'),
+    transfers: 'Effectuer des envois depuis votre magasin et réceptionner les transferts entrants',
+    breakage: 'Déclarer les cartons cassés et reconditionner uniquement le stock de votre magasin',
     report: t('s.arretez_vos_comptes_et_visualisez_vos_rappor'),
     history: t('s.consultez_vos_anciennes_clotures_de_caisse'),
   };
 
   return (
     <DashboardLayout
-      items={sidebarItems.map(i => ({ ...i, label: i.labelKey ? t(i.labelKey) : i.label }))}
+      items={sidebarItems.map(i => ({
+        ...i,
+        label: i.labelKey ? t(i.labelKey) : i.label,
+        ...(i.id === 'transfers' && pendingIncomingTransfers > 0 ? { badge: pendingIncomingTransfers } : {}),
+      }))}
       activeItem={activeTab}
       onItemClick={setActiveTab}
       title={titles[activeTab]}
@@ -97,6 +117,10 @@ const CashierPOS = () => {
       {activeTab === 'products' && <ProductList />}
       
       {activeTab === 'catalog' && <StockEntryPanel />}
+
+      {activeTab === 'transfers' && <TransferManager scopedToUserStore={true} />}
+
+      {activeTab === 'breakage' && <BreakagePanel scopedToUserStore={true} />}
 
       {activeTab === 'report' && <FinancialReport />}
       

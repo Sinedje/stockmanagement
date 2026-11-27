@@ -28,7 +28,7 @@ export const translations = {
     'nav.sales': 'Historique des ventes',
     'nav.pending_invoices': 'Suivi des factures',
     'nav.deliveries': 'Suivi des livraisons',
-    'nav.financial': 'Bilan financier',
+    'nav.financial': 'Bilan de caisse',
     'nav.reports': 'Liste des bilans',
     'nav.releases': 'Bons de sortie',
     'nav.breakage': 'Casses & reconditionnement',
@@ -41,6 +41,7 @@ export const translations = {
     'nav.transactions': 'Transactions',
     'nav.movements': 'Mouvements de stock',
     'nav.price_surveillance': 'Surveillance Prix Bas',
+    'nav.product_tracking': "Suivi d'article",
 
     // — Barre latérale —
     'sidebar.myStores': 'Mes magasins',
@@ -224,8 +225,8 @@ export const translations = {
     's.autoriser_la_livraison_immediate_credit': 'Autoriser la livraison immédiate (Crédit)',
     's.benefice_brut': 'Bénéfice brut',
     's.benefice_net': 'Bénéfice net',
-    's.bilan_financier': 'BILAN FINANCIER',
-    's.bilan_financier_copie': 'Bilan Financier (Copie)',
+    's.bilan_financier': 'BILAN DE CAISSE',
+    's.bilan_financier_copie': 'Bilan de Caisse (Copie)',
     's.bilans_de_caisse_transactions_et_mouvements': 'Bilans de caisse, transactions et mouvements.',
     's.bon_d_entree_de_marchandise': 'BON D\'ENTRÉE DE MARCHANDISE',
     's.bon_de_transfert_interne': 'BON DE TRANSFERT INTERNE',
@@ -1020,6 +1021,7 @@ export const translations = {
     'nav.summary': 'Financial summary',
     'nav.transactions': 'Transactions',
     'nav.movements': 'Stock movements',
+    'nav.product_tracking': 'Article tracking',
 
     'sidebar.myStores': 'My stores',
     'sidebar.activeStore': 'Active store',

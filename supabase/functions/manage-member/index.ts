@@ -141,6 +141,35 @@ Deno.serve(async (req) => {
       return json({ id: profileId, name: target.name });
     }
 
+    /* ── Mettre à jour le profil (statut, magasin, rôle, nom) d'un employé ─ */
+    if (action === 'update') {
+      const profileId = String(body.profileId ?? '');
+      const { data: target } = await admin
+        .from('profiles').select('*').eq('id', profileId).single();
+      if (!target) return json({ error: 'Membre introuvable' }, 404);
+      if (!isSuperadmin && target.company_id !== me.company_id) {
+        return json({ error: 'Ce membre n’appartient pas à votre entreprise.' }, 403);
+      }
+      if (!isSuperadmin && me.role === 'manager' && (target.role === 'ceo' || body.role === 'ceo')) {
+        return json({ error: 'Un gérant ne peut pas modifier un compte de direction.' }, 403);
+      }
+
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (body.name !== undefined && String(body.name).trim()) patch.name = String(body.name).trim();
+      if (body.role !== undefined && MEMBER_ROLES.includes(String(body.role))) patch.role = String(body.role);
+      if (body.storeId !== undefined) patch.store_id = body.storeId ? String(body.storeId) : null;
+      if (body.isActive !== undefined) patch.is_active = Boolean(body.isActive);
+
+      const { data: updated, error: updErr } = await admin
+        .from('profiles')
+        .update(patch)
+        .eq('id', profileId)
+        .select()
+        .single();
+      if (updErr) return json({ error: updErr.message }, 400);
+      return json(updated);
+    }
+
     return json({ error: 'Action inconnue' }, 400);
   } catch (err) {
     return json({ error: (err as Error).message }, 500);

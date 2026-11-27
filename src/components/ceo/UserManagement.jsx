@@ -88,14 +88,24 @@ const UserManagement = () => {
     setIsModalOpen(true);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (editingUser) {
-      updateUser(editingUser.id, formData);
-    } else {
-      addUser(formData);
+    try {
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          name: formData.name,
+          role: formData.role,
+          storeId: formData.storeId || null,
+        });
+        message.success('Compte mis à jour avec succès !');
+      } else {
+        await addUser(formData);
+        message.success('Compte créé avec succès !');
+      }
+      setIsModalOpen(false);
+    } catch (err) {
+      message.error(`Erreur : ${err?.message || 'Mise à jour impossible'}`);
     }
-    setIsModalOpen(false);
   };
 
   const columns = [
@@ -133,7 +143,7 @@ const UserManagement = () => {
         if (row.role === 'ceo' || row.role === 'manager' || row.role === 'accountant') {
           return <span className="text-[0.75rem] font-bold text-gray-400 dark:text-text-muted italic">{t('s.tous_les_magasins')}</span>;
         }
-        const store = stores.find(s => s.id === val);
+        const store = stores.find(s => String(s.id) === String(val));
         return (
           <div className="flex items-center gap-1.5 text-gray-700 dark:text-text-secondary text-sm font-bold">
             <ShopOutlined style={{ fontSize: 14 }} className="text-gray-400" />

@@ -34,3 +34,7 @@ dev-dist
 
 # Fichier de transmission des secrets — ne doit jamais être commité
 SETUP-SECRETS.env
+
+# Sauvegardes locales, images locales de dev et scripts de maintenance contenant des clés
+scripts/backups/
+public/uploads/

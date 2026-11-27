@@ -4,6 +4,7 @@ import Pagination from '../common/Pagination';
 import { usePagination } from '../../hooks';
 import { formatPrice } from '../../context/StoreContext';
 import { useSales, useUsers, useStores, useCustomers } from '../../hooks';
+import { isDepositCancelled, isExchangeCreditDeposit, getSaleDepositUsed } from '../../utils/businessRules';
 import { CalculatorOutlined, CheckCircleOutlined, DropboxOutlined, InboxOutlined, MinusCircleOutlined, PlusCircleOutlined, RiseOutlined, ShopOutlined, UpCircleOutlined, UserOutlined, WalletOutlined } from '@ant-design/icons';
 
 const GlobalFinancialReport = () => {
@@ -11,33 +12,39 @@ const GlobalFinancialReport = () => {
   const { allSales = [], expenses = [], versements = [] } = useSales();
   const { users = [] } = useUsers();
   const { stores = [] } = useStores();
-  const { customerTransactions = [] } = useCustomers();
+  const { customerTransactions = [], globalDepositStats = { totalDeposited: 0, totalUsed: 0, totalRemaining: 0 } } = useCustomers();
 
   const cashiers = useMemo(() => users.filter(u => u.role === 'cashier'), [users]);
 
   const cashierReports = useMemo(() => {
     return cashiers.map(cashier => {
-      const cashierSales = allSales.filter(s => s.cashier === cashier.name && s.paymentMethod === 'Espèces');
+      const cashierSales = allSales.filter(
+        s => s.cashier === cashier.name && s.status !== 'cancelled' && (s.paymentMethod === 'Espèces' || s.paymentMethod === 'Mixte' || s.paymentMethod === 'Compte Client')
+      );
       const cashierExpenses = expenses.filter(e => e.cashier === cashier.name);
       const cashierVersements = versements.filter(v => v.cashier === cashier.name);
-      const cashierDeposits = customerTransactions.filter(t => t.cashier === cashier.name && t.type === 'deposit');
+      const cashierDeposits = customerTransactions.filter(
+        t => t.cashier === cashier.name && t.type === 'deposit' && !isDepositCancelled(t) && !isExchangeCreditDeposit(t)
+      );
       const cashierRefunds = customerTransactions.filter(t => t.cashier === cashier.name && t.type === 'refund');
 
-      const totalSales = cashierSales.reduce((s, v) => s + v.total, 0);
+      const totalDepositUsed = cashierSales.reduce((s, v) => s + getSaleDepositUsed(v), 0);
+      const totalCashPart = cashierSales.reduce((s, v) => {
+        if (v.paymentMethod === 'Espèces') return s + (v.cashPaid ?? v.total);
+        if (v.paymentMethod === 'Mixte') return s + (v.cashPaid ?? 0);
+        return s;
+      }, 0);
+      const totalSales = totalCashPart + totalDepositUsed;
       const totalExpenses = cashierExpenses.reduce((s, e) => s + e.amount, 0);
       const totalVersements = cashierVersements.reduce((s, v) => s + v.amount, 0);
       const totalDeposits = cashierDeposits.reduce((s, t) => s + t.amount, 0);
       const totalRefunds = cashierRefunds.reduce((s, t) => s + Math.abs(t.amount), 0);
       
-      // Note: In a real app, initial fund should be per-cashier-session. 
-      // For now we use the global initialCashFund if applicable or 0 if not tracked per cashier in the mock.
-      // Assuming we want to show current activity.
-      
       let standardSales = 0;
       let breakageSales = 0;
 
       cashierSales.forEach(s => {
-        s.items.forEach(item => {
+        (s.items || []).forEach(item => {
            const itemGross = item.price * item.quantity;
            if (item.isBreakage || item.isRepackaged) breakageSales += itemGross;
           else standardSales += itemGross;
@@ -47,13 +54,14 @@ const GlobalFinancialReport = () => {
       return {
         ...cashier,
         totalSales,
+        totalDepositUsed,
         standardSales,
         breakageSales,
         totalExpenses,
         totalVersements,
         totalDeposits,
         totalRefunds,
-        balance: totalSales + totalDeposits - totalExpenses - totalVersements - totalRefunds,
+        balance: totalCashPart + totalDeposits - totalExpenses - totalVersements - totalRefunds,
         expenseCount: cashierExpenses.length,
         versementCount: cashierVersements.length,
         storeName: stores.find(s => s.id === cashier.storeId)?.name || 'N/A'
@@ -64,6 +72,7 @@ const GlobalFinancialReport = () => {
   const totals = useMemo(() => {
     return cashierReports.reduce((acc, report) => ({
       sales: acc.sales + report.totalSales,
+      depositUsed: (acc.depositUsed || 0) + report.totalDepositUsed,
       standardSales: (acc.standardSales || 0) + report.standardSales,
       breakageSales: (acc.breakageSales || 0) + report.breakageSales,
       expenses: acc.expenses + report.totalExpenses,
@@ -71,7 +80,7 @@ const GlobalFinancialReport = () => {
       deposits: (acc.deposits || 0) + report.totalDeposits,
       refunds: (acc.refunds || 0) + report.totalRefunds,
       balance: acc.balance + report.balance
-    }), { sales: 0, standardSales: 0, breakageSales: 0, expenses: 0, versements: 0, deposits: 0, refunds: 0, balance: 0 });
+    }), { sales: 0, depositUsed: 0, standardSales: 0, breakageSales: 0, expenses: 0, versements: 0, deposits: 0, refunds: 0, balance: 0 });
   }, [cashierReports]);
 
   // Pagination : le tableau n'affiche que 20 lignes à la fois.
@@ -85,11 +94,12 @@ const GlobalFinancialReport = () => {
           { label: t('s.recettes_especes_total'), value: formatPrice(totals.sales), icon: WalletOutlined, color: 'text-emerald-500' },
           { label: 'CA Standard', value: formatPrice(totals.standardSales), icon: RiseOutlined, color: 'text-primary' },
           { label: 'CA Casses', value: formatPrice(totals.breakageSales), icon: DropboxOutlined, color: 'text-orange-500' },
-          { label: t('s.depots_clients_total'), value: formatPrice(totals.deposits), icon: PlusCircleOutlined, color: 'text-emerald-400' },
+          { label: 'Solde Dépôts Disponible', value: formatPrice(globalDepositStats.totalRemaining), icon: PlusCircleOutlined, color: 'text-emerald-500' },
+          { label: 'Dépôts Utilisés (Factures)', value: formatPrice(globalDepositStats.totalUsed), icon: CheckCircleOutlined, color: 'text-blue-500' },
           { label: t('s.remboursements_total'), value: formatPrice(totals.refunds), icon: MinusCircleOutlined, color: 'text-rose-400' },
           { label: t('s.depenses_totales'), value: formatPrice(totals.expenses), icon: MinusCircleOutlined, color: 'text-red-500' },
           { label: t('s.versements_recus'), value: formatPrice(totals.versements), icon: UpCircleOutlined, color: 'text-blue-500' },
-          { label: t('s.solde_global'), value: formatPrice(totals.balance), icon: CalculatorOutlined, color: 'text-black' },
+          { label: t('s.solde_global'), value: formatPrice(totals.balance), icon: CalculatorOutlined, color: 'text-text-heading' },
         ].map((stat, i) => (
           <div key={i} className="glass-panel rounded-xl p-4">
             <div className="flex items-center justify-between mb-3">

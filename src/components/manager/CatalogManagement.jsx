@@ -1,24 +1,28 @@
 import { useT } from '../../i18n/I18nContext';
 import { Toolbar, Panel, Table, Button, SearchInput, Select } from '../ui';
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import { useProducts, useStores } from '../../hooks';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
 import ImageUploader from '../common/ImageUploader';
 import { parseProductsExcel } from '../../utils/excelImport';
-import { CheckCircleOutlined, CopyOutlined, DeleteOutlined, EditOutlined, FileExcelOutlined, InboxOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons';
+import { compareCategoriesByTileOrder, compareProductsByTileOrder } from '../../utils/businessRules';
+import { CheckCircleOutlined, CopyOutlined, DeleteOutlined, EditOutlined, FileExcelOutlined, InboxOutlined, PlusOutlined, SyncOutlined, DollarCircleOutlined, TagsOutlined } from '@ant-design/icons';
 import { Space, Popconfirm, message } from 'antd';
+import { useAuth } from '../../context/AuthContext';
+import BulkPriceUpdateModal from '../catalog/BulkPriceUpdateModal';
+import CategoryManagerModal from '../catalog/CategoryManagerModal';
 
-const emptyProduct = { 
-  name: '', 
+const emptyProduct = {
+  name: '',
   designation: '',
-  category: '', 
-  price: '', 
-  cost: '', 
-  minPrice: '', 
-  stock: '', 
-  minStock: '', 
+  category: '',
+  price: '',
+  cost: '',
+  minPrice: '',
+  stock: '',
+  minStock: '',
   image: '',
   supplier: '',
   deliveryNote: '',
@@ -27,8 +31,15 @@ const emptyProduct = {
 
 const CatalogManagement = () => {
   const t = useT();
+  const { currentUser } = useAuth();
   const { products, categories, addProduct, importProducts, updateProduct, deleteProduct, addCategory, replicateStoreProducts } = useProducts();
   const { stores } = useStores();
+  const canManageCategories = ['ceo', 'manager', 'admin'].includes(currentUser?.role);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const sortedCategories = useMemo(
+    () => [...new Set((categories || []).filter(Boolean))].sort(compareCategoriesByTileOrder),
+    [categories]
+  );
   const [replicating, setReplicating] = useState(false);
   const [search, setSearch] = useState('');
   const [filterCat, setFilterCat] = useState('Tous');
@@ -44,37 +55,53 @@ const CatalogManagement = () => {
   const [savingImport, setSavingImport] = useState(false);
   const excelInputRef = useRef(null);
 
-  const filtered = products.filter(p => {
-    const matchSearch = (p.name || '').toLowerCase().includes(search.toLowerCase()) || 
-                        (p.designation || '').toLowerCase().includes(search.toLowerCase());
-    const matchCat = filterCat === 'Tous' || p.category === filterCat;
-    return matchSearch && matchCat;
-  });
+  // State for Bulk Price Update Modal
+  const [bulkPriceModalOpen, setBulkPriceModalOpen] = useState(false);
+  // State for single edit propagation
+  const [applyToAllStores, setApplyToAllStores] = useState(false);
 
-  const openAdd = () => { 
-    setEditingProduct(null); 
-    setForm(emptyProduct); 
+  const storeMap = useMemo(() => {
+    const map = new Map();
+    (stores || []).forEach(s => map.set(String(s.id), s.name));
+    return map;
+  }, [stores]);
+
+  const filtered = useMemo(() => {
+    const q = (search || '').trim().toLowerCase();
+    return products.filter(p => {
+      const matchSearch = !q ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.designation || '').toLowerCase().includes(q);
+      const matchCat = filterCat === 'Tous' || p.category === filterCat;
+      return matchSearch && matchCat;
+    }).sort(compareProductsByTileOrder);
+  }, [products, search, filterCat]);
+
+  const openAdd = () => {
+    setEditingProduct(null);
+    setForm(emptyProduct);
     setIsAddingNewCategory(false);
     setNewCategory('');
-    setShowModal(true); 
+    setShowModal(true);
   };
 
-  const openEdit = (p) => { 
-    setEditingProduct(p); 
-    setForm({ 
-      ...p, 
+  const openEdit = (p) => {
+    setEditingProduct(p);
+    setForm({
+      ...p,
       name: p.name || '',
       designation: p.designation || p.name || '',
-      price: String(p.price || 0), 
-      cost: String(p.cost || 0), 
+      price: String(p.price || 0),
+      cost: String(p.cost || 0),
       minPrice: String(p.minPrice ?? p.price ?? 0),
-      stock: String(p.stock || 0), 
+      stock: String(p.stock || 0),
       minStock: String(p.minStock || 0),
-      image: p.image || '',
+      image: p.image || p.image_path || '',
       isNonInventory: !!p.isNonInventory
-    }); 
+    });
     setIsAddingNewCategory(false);
-    setShowModal(true); 
+    setApplyToAllStores(false);
+    setShowModal(true);
   };
 
   const openDuplicate = (p) => {
@@ -88,7 +115,7 @@ const CatalogManagement = () => {
       minPrice: String(p.minPrice ?? p.price ?? 0),
       stock: String(p.stock || 0),
       minStock: String(p.minStock || 0),
-      image: p.image || '',
+      image: p.image || p.image_path || '',
       isNonInventory: !!p.isNonInventory
     });
     setIsAddingNewCategory(false);
@@ -106,28 +133,28 @@ const CatalogManagement = () => {
     const priceNum = Number(form.price);
     const minPriceNum = form.minPrice !== '' && form.minPrice !== undefined ? Number(form.minPrice) : priceNum;
 
-    const data = { 
-      ...form, 
+    const data = {
+      ...form,
       category: finalCategory,
       designation: form.designation || form.name,
-      price: priceNum, 
-      cost: Number(form.cost), 
+      price: priceNum,
+      cost: Number(form.cost),
       minPrice: minPriceNum,
-      stock: Number(form.stock) || 0, 
+      stock: Number(form.stock) || 0,
       minStock: Number(form.minStock) || 0,
       isNonInventory: !!form.isNonInventory
     };
     if (!data.name || !data.price || !data.category) {
-        message.error('Veuillez remplir les champs obligatoires (Référence, Prix, Catégorie)');
-        return;
+      message.error('Veuillez remplir les champs obligatoires (Référence, Prix, Catégorie)');
+      return;
     }
-    if (editingProduct) { 
-        updateProduct(editingProduct.id, data); 
-        message.success('Produit et image mis à jour');
+    if (editingProduct) {
+      updateProduct(editingProduct.id, data, { applyToAllStores, name: editingProduct.name });
+      message.success(applyToAllStores ? `Produit mis à jour dans tous les magasins (${stores.length} magasins) !` : 'Produit et image mis à jour');
     }
-    else { 
-        addProduct(data); 
-        message.success('Produit ajouté au catalogue');
+    else {
+      addProduct(data);
+      message.success('Produit ajouté au catalogue');
     }
     setShowModal(false);
   };
@@ -172,7 +199,7 @@ const CatalogManagement = () => {
       }
 
       await importProducts(excelPreview);
-      
+
       message.success(`${excelPreview.length} produit(s) avec image(s) importé(s) ou mis à jour dans le catalogue !`);
       setExcelPreview(null);
     } catch (err) {
@@ -183,54 +210,67 @@ const CatalogManagement = () => {
     }
   };
 
-  const columns = [
-    { key: 'image', title: '', width: '60px', render: (val) => (
-      <div className="w-10 h-10 rounded-lg overflow-hidden bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 flex items-center justify-center">
-        {val ? (
-          <img src={val} alt="" className="w-full h-full object-cover" />
-        ) : (
-          <InboxOutlined style={{ fontSize: 16 }} className="opacity-20" />
-        )}
-      </div>
-    )},
-    { key: 'name', title: t('s.reference'), render: (val, row) => {
-      const storeName = stores.find(s => String(s.id) === String(row.storeId))?.name || 'Principal';
-      return (
-        <div className="flex flex-col">
-          <span className="font-semibold text-text-heading">{val}</span>
-          <span className="text-[0.65rem] text-primary/70 font-bold">{storeName}</span>
-        </div>
-      );
-    }},
+  const columns = useMemo(() => [
+    {
+      key: 'image', title: '', width: '60px', render: (val, row) => {
+        const imgUrl = val || row.image || row.image_path;
+        return (
+          <div className="w-10 h-10 rounded-lg overflow-hidden bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 flex items-center justify-center">
+            {imgUrl ? (
+              <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+            ) : (
+              <InboxOutlined style={{ fontSize: 16 }} className="opacity-20" />
+            )}
+          </div>
+        );
+      }
+    },
+    {
+      key: 'name', title: t('s.reference'), render: (val, row) => {
+        const storeName = storeMap.get(String(row.storeId)) || 'Principal';
+        return (
+          <div className="flex flex-col">
+            <span className="font-semibold text-text-heading">{val}</span>
+            <span className="text-[0.65rem] text-primary/70 font-bold">{storeName}</span>
+          </div>
+        );
+      }
+    },
     { key: 'designation', title: t('s.designation'), render: (val, row) => <span className="text-sm font-medium">{val || row.name}</span> },
     { key: 'category', title: t('s.categorie'), render: (val) => <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[0.65rem] font-bold uppercase">{val}</span> },
     { key: 'price', title: t('s.prix'), render: (val) => <span className="font-bold text-primary">{formatPrice(val)}</span> },
-    { key: 'minPrice', title: 'Prix Min.', render: (val, row) => (
-      <span className="font-bold text-amber-500">{formatPrice(val ?? row.price)}</span>
-    )},
+    {
+      key: 'minPrice', title: 'Prix Min.', render: (val, row) => (
+        <span className="font-bold text-amber-500">{formatPrice(val ?? row.price)}</span>
+      )
+    },
     { key: 'cost', title: t('s.cout'), render: (val) => formatPrice(val) },
-    { key: 'stock', title: t('s.stock'), render: (val, row) => (
-      row.isNonInventory ? <span className="text-xs text-text-muted italic">{t('s.hors_stock')}</span> :
-      <span className={`font-black ${val <= row.minStock ? 'text-red-500' : 'text-text-primary'}`}>{val}</span>
-    )},
-    { key: 'actions', title: t('s.actions'), align: 'right', render: (_, row) => (
-      <Space size="small">
-        <Button type="text" icon={<EditOutlined style={{ fontSize: 14 }} />} title={t('s.modifier_le_produit_et_l_image')} onClick={(e) => { e.stopPropagation(); openEdit(row); }} />
-        <Button type="text" icon={<CopyOutlined style={{ fontSize: 14 }} className="text-blue-500" />} title={t('s.dupliquer_l_article')} onClick={(e) => { e.stopPropagation(); openDuplicate(row); }} />
-        <Popconfirm
-          title={t('s.supprimer_le_produit')}
-          onConfirm={() => {
+    {
+      key: 'stock', title: t('s.stock'), render: (val, row) => (
+        row.isNonInventory ? <span className="text-xs text-text-muted italic">{t('s.hors_stock')}</span> :
+          <span className={`font-black ${val <= row.minStock ? 'text-red-500' : 'text-text-primary'}`}>{val}</span>
+      )
+    },
+    {
+      key: 'actions', title: t('s.actions'), align: 'right', render: (_, row) => (
+        <Space size="small">
+          <Button type="text" icon={<EditOutlined style={{ fontSize: 14 }} />} title={t('s.modifier_le_produit_et_l_image')} onClick={(e) => { e.stopPropagation(); openEdit(row); }} />
+          <Button type="text" icon={<CopyOutlined style={{ fontSize: 14 }} className="text-blue-500" />} title={t('s.dupliquer_l_article')} onClick={(e) => { e.stopPropagation(); openDuplicate(row); }} />
+          <Popconfirm
+            title={t('s.supprimer_le_produit')}
+            onConfirm={() => {
               deleteProduct(row.id);
               message.success('Produit supprimé');
-          }}
-          okText={t('s.oui')}
-          cancelText={t('s.non')}
-        >
-          <Button type="text" danger icon={<DeleteOutlined style={{ fontSize: 14 }} />} />
-        </Popconfirm>
-      </Space>
-    )},
-  ];
+            }}
+            okText={t('s.oui')}
+            cancelText={t('s.non')}
+          >
+            <Button type="text" danger icon={<DeleteOutlined style={{ fontSize: 14 }} />} />
+          </Popconfirm>
+        </Space>
+      )
+    },
+  ], [t, storeMap, deleteProduct]);
 
   const handleReplicateMokolo = () => {
     setReplicating(true);
@@ -270,6 +310,22 @@ const CatalogManagement = () => {
                 Répliquer Mokolo (Stock 0)
               </Button>
             </Popconfirm>
+            {canManageCategories && (
+              <Button
+                icon={<TagsOutlined />}
+                onClick={() => setCategoryModalOpen(true)}
+                className="font-bold"
+              >
+                Catégories
+              </Button>
+            )}
+            <Button
+              icon={<DollarCircleOutlined className="text-amber-500" />}
+              onClick={() => setBulkPriceModalOpen(true)}
+              className="font-bold border-amber-500/40 hover:border-amber-500 hover:text-amber-500 shadow-xs"
+            >
+              Changement groupé des prix
+            </Button>
             <Button icon={<FileExcelOutlined />} loading={importingExcel} onClick={() => excelInputRef.current?.click()}>
               Importer Excel
             </Button>
@@ -286,7 +342,7 @@ const CatalogManagement = () => {
         <Select
           value={filterCat}
           onChange={setFilterCat}
-          options={['Tous', ...categories].map(c => ({ value: c, label: c }))}
+          options={['Tous', ...sortedCategories].map(c => ({ value: c, label: c }))}
           width={170}
         />
         <span className="text-[0.72rem] text-text-muted tabular-nums pl-1">{filtered.length} produits</span>
@@ -330,17 +386,28 @@ const CatalogManagement = () => {
                 placeholder={t('s.ex_riz_basmati_5kg')}
               />
             </div>
-            
+
             {!isAddingNewCategory ? (
-              <Select
-                label={t('s.categorie')}
-                value={form.category}
-                onChange={val => {
-                  if (val === 'ADD_NEW') setIsAddingNewCategory(true);
-                  else setForm({ ...form, category: val });
-                }}
-                options={[...categories, { label: t('s.nouveau'), value: 'ADD_NEW' }]}
-              />
+              <div className="space-y-1">
+                <Select
+                  label={t('s.categorie')}
+                  value={form.category}
+                  onChange={val => {
+                    if (val === 'ADD_NEW') setIsAddingNewCategory(true);
+                    else setForm({ ...form, category: val });
+                  }}
+                  options={[...sortedCategories, { label: t('s.nouveau'), value: 'ADD_NEW' }]}
+                />
+                {canManageCategories && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryModalOpen(true)}
+                    className="text-primary text-[0.7rem] font-bold hover:underline cursor-pointer"
+                  >
+                    Modifier ou supprimer des catégories existantes
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="space-y-2">
                 <Input
@@ -373,11 +440,26 @@ const CatalogManagement = () => {
               <Input label="Prix Minimum" type="number" value={form.minPrice} onChange={e => setForm({ ...form, minPrice: e.target.value })} placeholder={form.price || "0"} />
               <Input label={t('s.prix_d_achat')} type="number" value={form.cost} onChange={e => setForm({ ...form, cost: e.target.value })} />
             </div>
+
+            {editingProduct && (
+              <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="applyToAllStores"
+                  checked={applyToAllStores}
+                  onChange={e => setApplyToAllStores(e.target.checked)}
+                  className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                />
+                <label htmlFor="applyToAllStores" className="text-xs text-text-heading font-bold cursor-pointer">
+                  Appliquer ces nouveaux prix à TOUS les magasins pour cet article ({stores.length} magasins)
+                </label>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <Input label={t('s.stock_initial')} type="number" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} disabled={form.isNonInventory} />
               <Input label={t('s.stock_minimum')} type="number" value={form.minStock} onChange={e => setForm({ ...form, minStock: e.target.value })} disabled={form.isNonInventory} />
             </div>
-            
+
             {/* ImageUploader (Glisser-Déposer & Compression Auto & URL) */}
             <ImageUploader
               value={form.image}
@@ -435,6 +517,25 @@ const CatalogManagement = () => {
           </div>
         </Modal>
       )}
+      {/* Modal Changement Groupé des Prix */}
+      {bulkPriceModalOpen && (
+        <BulkPriceUpdateModal
+          open={bulkPriceModalOpen}
+          onClose={() => setBulkPriceModalOpen(false)}
+          initialCategory={filterCat}
+        />
+      )}
+
+      {/* Modal Gestion des Catégories */}
+      <CategoryManagerModal
+        open={categoryModalOpen}
+        onClose={() => {
+          setCategoryModalOpen(false);
+          if (filterCat !== 'Tous' && !sortedCategories.includes(filterCat)) {
+            setFilterCat('Tous');
+          }
+        }}
+      />
     </div>
   );
 };

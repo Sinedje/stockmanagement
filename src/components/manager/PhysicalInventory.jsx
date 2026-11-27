@@ -2,12 +2,28 @@ import { useT } from '../../i18n/I18nContext';
 import { Toolbar, Panel, Table, Button } from '../ui';
 import { useOnlineStatus } from '../../offline/useOnlineStatus';
 import React, { useState, useMemo } from 'react';
-import { formatPrice } from '../../context/StoreContext';
 import { useAuth } from '../../context/AuthContext';
-import { useProducts, useStores } from '../../hooks';
-import { inventoryService } from '../../services/inventoryService';
-import { AuditOutlined, CheckCircleOutlined, DownloadOutlined, HistoryOutlined, InboxOutlined, PrinterOutlined, ReloadOutlined, ShopOutlined, WarningOutlined } from '@ant-design/icons';
+import { useProducts, useStores, useSettings } from '../../hooks';
+import { compareCategoriesByTileOrder, compareProductsByTileOrder } from '../../utils/businessRules';
+import { supabase } from '../../lib/supabase';
+import {
+  AuditOutlined,
+  CheckCircleOutlined,
+  DownloadOutlined,
+  HistoryOutlined,
+  InboxOutlined,
+  PrinterOutlined,
+  ReloadOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
 import { message, Popconfirm, Tag, InputNumber } from 'antd';
+
+const escapeHtml = (str) =>
+  String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
 const PhysicalInventory = () => {
   // La validation réécrit les stocks du serveur à partir d'un état qui ne peut
@@ -18,24 +34,41 @@ const PhysicalInventory = () => {
   const { currentUser } = useAuth();
   const { products, refreshProducts } = useProducts();
   const { stores, activeStoreId } = useStores();
+  const { companySettings } = useSettings();
   const [counts, setCounts] = useState({}); // { productId: physicalCount }
   const [isValidating, setIsValidating] = useState(false);
   const [isExportingHistory, setIsExportingHistory] = useState(false);
 
-  const currentStore = stores.find(s => s.id === activeStoreId);
+  const currentStore = stores.find(s => String(s.id) === String(activeStoreId));
 
-  // Initialize counts if they haven't been touched
+  // Produits triés selon l'ordre métier des catégories (1, 15/15, ..., 120/120, 2) + alphabétique
+  const sortedProducts = useMemo(
+    () => [...(products || [])].sort(compareProductsByTileOrder),
+    [products]
+  );
+
+  // Le comptage réel en magasin mesure le Stock Physique présent au sol.
+  // L'écart physique est répercuté à l'identique sur le Stock Théorique (en préservant
+  // d'éventuelles quantités déjà facturées mais non encore livrées aux clients).
   const auditData = useMemo(() => {
-    return products.map(p => {
-      const count = counts[p.id] !== undefined ? counts[p.id] : p.stock;
-      const discrepancy = count - p.stock;
+    return sortedProducts.map(p => {
+      const currentPhysical = Number(p.physicalStock ?? p.stock ?? 0);
+      const currentTheoretical = Number(p.stock ?? 0);
+      const reservedUndelivered = Math.max(0, currentPhysical - currentTheoretical);
+      const count = counts[p.id] !== undefined && counts[p.id] !== null ? Number(counts[p.id]) : currentPhysical;
+      const discrepancy = count - currentPhysical;
+      const nextTheoretical = Math.max(0, count - reservedUndelivered);
       return {
         ...p,
+        currentPhysical,
+        currentTheoretical,
+        reservedUndelivered,
         count,
-        discrepancy
+        discrepancy,
+        nextTheoretical,
       };
     });
-  }, [products, counts]);
+  }, [sortedProducts, counts]);
 
   const handleCountChange = (productId, val) => {
     setCounts(prev => ({ ...prev, [productId]: val }));
@@ -46,57 +79,73 @@ const PhysicalInventory = () => {
     try {
       const adjustmentsToLog = [];
 
-      // Process all adjustments
       for (const item of auditData) {
         if (item.discrepancy !== 0) {
-          // Log it
           adjustmentsToLog.push({
+            companyId: item.companyId || currentUser?.companyId || currentStore?.companyId,
             productId: item.id,
             storeId: currentStore?.id,
             userId: currentUser?.id,
             userName: currentUser?.name || 'Inconnu',
-            oldStock: item.stock,
-            newStock: item.count,
-            discrepancy: item.discrepancy
+            oldStock: item.currentPhysical,
+            newPhysicalStock: item.count,
+            newTheoreticalStock: item.nextTheoretical,
+            discrepancy: item.discrepancy,
           });
-
-          // The backend logBulkAdjustments now handles both physicalStock and theoretical stock correctly
         }
       }
 
       if (adjustmentsToLog.length > 0) {
-        await inventoryService.logBulkAdjustments(adjustmentsToLog);
+        for (const adj of adjustmentsToLog) {
+          await supabase
+            .from('products')
+            .update({
+              physical_stock: adj.newPhysicalStock,
+              stock: adj.newTheoreticalStock,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', adj.productId);
+
+          await supabase.from('inventory_adjustments').insert({
+            ...(adj.companyId ? { company_id: adj.companyId } : {}),
+            product_id: adj.productId,
+            store_id: adj.storeId,
+            user_id: adj.userId,
+            user_name: adj.userName,
+            old_stock: adj.oldStock,
+            new_stock: adj.newPhysicalStock,
+            discrepancy: adj.discrepancy,
+          }).then(() => {}).catch(() => {});
+        }
         if (refreshProducts) {
           await refreshProducts();
         }
       }
 
-      message.success('Inventaire validé ! Les stocks ont été ajustés.');
-      setCounts({}); // Reset local counts
+      message.success('Inventaire validé ! Les stocks physique et théorique ont été ajustés.');
+      setCounts({});
     } catch (error) {
       console.error(error);
-      message.error('Erreur lors de la validation de l\'inventaire');
+      message.error("Erreur lors de la validation de l'inventaire");
     } finally {
       setIsValidating(false);
     }
   };
 
   const handleExportExcel = async () => {
-    // Dynamically import exceljs to avoid blocking initial load and handle Vite build
     const ExcelJS = (await import('exceljs')).default || (await import('exceljs'));
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Inventaire');
 
-    // Define columns based on user request
     worksheet.columns = [
       { header: 'CATEGOR', key: 'category', width: 15 },
       { header: 'DESCRIPTION', key: 'name', width: 40 },
-      { header: t('s.stock_a_jour'), key: 'stock', width: 18 },
+      { header: 'STOCK THEORIQUE', key: 'theoretical', width: 18 },
+      { header: 'STOCK PHYSIQUE', key: 'stock', width: 18 },
       { header: t('s.vente'), key: 'vente', width: 15 },
       { header: 'INVENTAIRE', key: 'inventaire', width: 15 },
     ];
 
-    // Style the header row
     const headerRow = worksheet.getRow(1);
     headerRow.eachCell((cell, colNumber) => {
       cell.font = { bold: true };
@@ -105,67 +154,62 @@ const PhysicalInventory = () => {
         top: { style: 'thin' },
         left: { style: 'thin' },
         bottom: { style: 'thin' },
-        right: { style: 'thin' }
+        right: { style: 'thin' },
       };
 
-      // Yellow background for DESCRIPTION, STOCK A JOUR, VENTE, INVENTAIRE
       if (colNumber > 1) {
         cell.fill = {
           type: 'pattern',
           pattern: 'solid',
-          fgColor: { argb: 'FFFFFF00' } // Yellow
+          fgColor: { argb: 'FFFFFF00' },
         };
       }
     });
 
-    // Add auto filters
     worksheet.autoFilter = {
       from: 'A1',
-      to: 'E1',
+      to: 'F1',
     };
 
-    // Add data rows
     auditData.forEach(item => {
       const row = worksheet.addRow({
         category: item.category,
         name: item.name,
-        stock: item.stock,
+        theoretical: item.currentTheoretical,
+        stock: item.currentPhysical,
         vente: '',
-        inventaire: item.count !== undefined ? item.count : ''
+        inventaire: counts[item.id] !== undefined ? item.count : '',
       });
 
       row.eachCell((cell, colNumber) => {
-        // Border for all cells
         cell.border = {
           top: { style: 'thin' },
           left: { style: 'thin' },
           bottom: { style: 'thin' },
-          right: { style: 'thin' }
+          right: { style: 'thin' },
         };
 
-        // Custom alignments and backgrounds
         if (colNumber === 2) {
-          cell.alignment = { horizontal: 'center' };
+          cell.alignment = { horizontal: 'left' };
         }
-        if (colNumber === 3) {
+        if (colNumber === 3 || colNumber === 4) {
           cell.alignment = { horizontal: 'center' };
           cell.font = { bold: true };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
         }
-        if (colNumber === 4 || colNumber === 5) {
+        if (colNumber === 5 || colNumber === 6) {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
         }
       });
     });
 
-    // Generate blob and download
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
 
-    const link = document.createElement("a");
+    const link = document.createElement('a');
     link.href = url;
-    link.download = `Inventaire_${currentStore?.name || 'Magasin'}_${new Date().toLocaleDateString()}.xlsx`;
+    link.download = `Inventaire_${currentStore?.name || 'Magasin'}_${new Date().toLocaleDateString('fr-FR').replace(/\//g, '-')}.xlsx`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -175,8 +219,63 @@ const PhysicalInventory = () => {
   const handleExportGlobalHistory = async () => {
     setIsExportingHistory(true);
     try {
-      const history = await inventoryService.getGlobalHistory();
-      
+      const [
+        { data: adjData },
+        { data: entriesData },
+        { data: salesData },
+        { data: transfersData },
+        { data: breakagesData },
+      ] = await Promise.all([
+        supabase.from('inventory_adjustments').select('*, products(name)').order('created_at', { ascending: false }),
+        supabase.from('stock_entries').select('*, stock_entry_items(*, products(name))').order('created_at', { ascending: false }),
+        supabase.from('sales').select('*, sale_items(*, products(name))').neq('status', 'cancelled').order('created_at', { ascending: false }),
+        supabase.from('transfers').select('*, transfer_items(*, products(name))').order('created_at', { ascending: false }),
+        supabase.from('breakages').select('*, products(name)').order('created_at', { ascending: false }),
+      ]);
+
+      const history = [];
+
+      (adjData || []).forEach(a => history.push({
+        date: a.created_at, type: 'Ajustement Inventaire',
+        reference: a.user_name || 'Admin',
+        productName: a.products?.name || 'Inconnu',
+        quantity: a.discrepancy > 0 ? `+${a.discrepancy}` : `${a.discrepancy}`,
+        storeId: a.store_id, details: `Ancien: ${a.old_stock}, Nouveau: ${a.new_stock}`,
+      }));
+
+      (entriesData || []).forEach(e => (e.stock_entry_items || []).forEach(item => history.push({
+        date: e.created_at, type: 'Entrée Fournisseur',
+        reference: e.supplier || e.note_number || 'N/A',
+        productName: item.products?.name || 'Inconnu',
+        quantity: `+${item.quantity}`, storeId: e.store_id,
+        details: `Coût unitaire: ${item.unit_cost || item.cost || 0}`,
+      })));
+
+      (salesData || []).forEach(s => (s.sale_items || []).forEach(item => history.push({
+        date: s.created_at, type: s.type === 'return' ? 'Retour Vente' : 'Vente',
+        reference: s.invoice_number || s.id || 'N/A',
+        productName: item.products?.name || 'Inconnu',
+        quantity: s.type === 'return' ? `+${Math.abs(item.quantity)}` : `-${item.quantity}`,
+        storeId: s.store_id, details: `Caissier: ${s.cashier || ''}`,
+      })));
+
+      (transfersData || []).forEach(tr => (tr.transfer_items || []).forEach(item => {
+        history.push({ date: tr.created_at, type: 'Transfert (Sortie)', reference: tr.reference || 'N/A',
+          productName: item.products?.name || item.name || 'Inconnu', quantity: `-${item.quantity}`,
+          storeId: tr.from_store_id, details: `Vers magasin ${tr.to_store_id}` });
+        if (tr.status === 'completed') history.push({ date: tr.received_date || tr.created_at, type: 'Transfert (Entrée)',
+          reference: tr.reference || 'N/A', productName: item.products?.name || item.name || 'Inconnu',
+          quantity: `+${item.quantity}`, storeId: tr.to_store_id, details: `Depuis magasin ${tr.from_store_id}` });
+      }));
+
+      (breakagesData || []).forEach(b => history.push({
+        date: b.created_at, type: 'Casse', reference: b.reported_by || 'N/A',
+        productName: b.products?.name || b.product_name || 'Inconnu', quantity: `-${b.quantity}`,
+        storeId: b.store_id, details: b.reason || '',
+      }));
+
+      history.sort((a, b) => new Date(b.date) - new Date(a.date));
+
       const ExcelJS = (await import('exceljs')).default || (await import('exceljs'));
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('Historique Global');
@@ -188,13 +287,13 @@ const PhysicalInventory = () => {
         { header: 'ARTICLE', key: 'productName', width: 35 },
         { header: 'QTE', key: 'quantity', width: 15 },
         { header: t('s.magasin_3'), key: 'store', width: 20 },
-        { header: 'DETAILS', key: 'details', width: 40 }
+        { header: 'DETAILS', key: 'details', width: 40 },
       ];
 
       const headerRow = worksheet.getRow(1);
       headerRow.eachCell((cell) => {
         cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } }; // Dark gray
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       });
 
@@ -209,64 +308,213 @@ const PhysicalInventory = () => {
           productName: row.productName,
           quantity: row.quantity,
           store: storeName,
-          details: row.details
+          details: row.details,
         });
 
-        // Color code quantity
         const qtyCell = newRow.getCell('quantity');
         qtyCell.alignment = { horizontal: 'center' };
         qtyCell.font = { bold: true };
         if (String(row.quantity).startsWith('+')) {
-          qtyCell.font = { ...qtyCell.font, color: { argb: 'FF10B981' } }; // Green
+          qtyCell.font = { ...qtyCell.font, color: { argb: 'FF10B981' } };
         } else if (String(row.quantity).startsWith('-')) {
-          qtyCell.font = { ...qtyCell.font, color: { argb: 'FFEF4444' } }; // Red
+          qtyCell.font = { ...qtyCell.font, color: { argb: 'FFEF4444' } };
         }
       });
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
+      const link = document.createElement('a');
       link.href = url;
-      link.download = `Historique_Transactions_${new Date().toLocaleDateString()}.xlsx`;
+      link.download = `Historique_Transactions_${new Date().toLocaleDateString('fr-FR').replace(/\//g, '-')}.xlsx`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Erreur export:', error);
-      message.error('Erreur lors de la génération de l\'historique');
+      message.error("Erreur lors de la génération de l'historique");
     } finally {
       setIsExportingHistory(false);
     }
   };
 
+  // Impression PDF aérée : 42 lignes maximum par page A4 portrait (entre 40 et 44 lignes),
+  // avec une hauteur de ligne confortable pour écrire facilement le comptage et des notes à la main.
   const handlePrint = () => {
-    window.print();
+    if (auditData.length === 0) {
+      message.warning('Aucun article à imprimer pour ce magasin.');
+      return;
+    }
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      message.error("Impossible d'ouvrir la fenêtre PDF (vérifiez le bloqueur de popups).");
+      return;
+    }
+
+    const storeLabel = currentStore?.name || 'Magasin';
+    const cleanStore = storeLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dateSlug = new Date().toISOString().slice(0, 10);
+    const dateFr = new Date().toLocaleDateString('fr-FR');
+
+    const MAX_ROWS_PER_PAGE = 42;
+    const chunks = [];
+    for (let i = 0; i < auditData.length; i += MAX_ROWS_PER_PAGE) {
+      chunks.push(auditData.slice(i, i + MAX_ROWS_PER_PAGE));
+    }
+
+    const pagesHtml = chunks.map((chunk, pageIdx) => {
+      const baseOffset = pageIdx * MAX_ROWS_PER_PAGE;
+      const rowsHtml = chunk.map((item, rIdx) => {
+        const touched = counts[item.id] !== undefined && counts[item.id] !== null;
+        return `
+          <tr>
+            <td class="idx">${baseOffset + rIdx + 1}</td>
+            <td class="cat">${escapeHtml(item.category || '—')}</td>
+            <td class="art">${escapeHtml(item.name || '')}</td>
+            <td class="num">${item.currentTheoretical}</td>
+            <td class="num phys">${item.currentPhysical}</td>
+            <td class="manual">${touched ? item.count : ''}</td>
+            <td class="notes">${touched && item.discrepancy !== 0 ? (item.discrepancy > 0 ? `+${item.discrepancy}` : item.discrepancy) : ''}</td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <section class="inv-page${pageIdx < chunks.length - 1 ? ' page-break' : ''}">
+          <div class="top-bar">
+            <div>
+              <span class="top-title">${escapeHtml(companySettings?.name || 'INVENTAIRE PHYSIQUE')} — FICHE D'INVENTAIRE</span>
+              <span class="store-badge">Magasin : ${escapeHtml(storeLabel)}</span>
+            </div>
+            <div class="top-sub">
+              Date : ${dateFr} &nbsp;|&nbsp; Page ${pageIdx + 1} / ${chunks.length} (${auditData.length} art.)
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th class="idx">#</th>
+                <th style="text-align:left;">Catégorie</th>
+                <th style="text-align:left;">Article / Référence</th>
+                <th class="num">Théo.</th>
+                <th class="num">Phys.</th>
+                <th class="manual">Comptage Réel</th>
+                <th class="notes">Écart / Notes</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </section>
+      `;
+    }).join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Inventaire_${escapeHtml(cleanStore)}_${dateSlug}</title>
+          <style>
+            @page { size: A4 portrait; margin: 7mm 8mm; }
+            * { box-sizing: border-box; }
+            body {
+              font-family: Arial, Helvetica, sans-serif;
+              color: #000;
+              background: #fff;
+              margin: 0;
+              padding: 0;
+              font-size: 8.4pt;
+              line-height: 1.2;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .inv-page { width: 100%; }
+            .page-break { page-break-after: always; break-after: page; }
+            .top-bar {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              border-bottom: 1.5px solid #000;
+              padding-bottom: 4px;
+              margin-bottom: 5px;
+            }
+            .top-title { font-size: 10pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; }
+            .store-badge { margin-left: 10px; font-size: 8.8pt; font-weight: 800; }
+            .top-sub { font-size: 8pt; font-weight: 700; color: #1e293b; }
+            table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+            tr { height: 5.9mm; page-break-inside: avoid; break-inside: avoid; }
+            th, td {
+              border: 0.7px solid #334155;
+              padding: 3px 5px;
+              vertical-align: middle;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+            th {
+              background: #e2e8f0;
+              font-size: 7.5pt;
+              font-weight: 900;
+              text-transform: uppercase;
+              height: 6.5mm;
+            }
+            .idx { width: 28px; text-align: center; color: #475569; font-size: 7.4pt; }
+            .cat { width: 72px; font-weight: 800; font-size: 7.8pt; }
+            .art { font-weight: 700; font-size: 8.4pt; }
+            .num { width: 46px; text-align: center; font-weight: 700; }
+            .phys { font-weight: 900; background: #f8fafc; }
+            .manual { width: 112px; text-align: center; font-weight: 900; background: #fff; }
+            .notes { width: 92px; text-align: center; font-weight: 700; background: #fff; }
+          </style>
+        </head>
+        <body>
+          ${pagesHtml}
+          <script>
+            window.onload = function() { setTimeout(function() { window.focus(); window.print(); }, 120); };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
   };
 
   const columns = [
     {
       key: 'category',
       title: t('s.categorie'),
-      render: (val) => <Tag color="blue">{val}</Tag>,
-      sorter: (a, b) => a.category.localeCompare(b.category)
+      render: (val) => <Tag color="blue">{val || '—'}</Tag>,
+      sorter: (a, b) => compareCategoriesByTileOrder(a.category, b.category),
     },
     {
       key: 'name',
       title: t('s.article'),
       render: (val) => <span className="font-bold text-text-heading">{val}</span>,
-      sorter: (a, b) => a.name.localeCompare(b.name)
+      sorter: (a, b) => (a.name || '').localeCompare(b.name || '', 'fr', { numeric: true }),
     },
     {
-      key: 'stock',
-      title: t('s.stock_systeme'),
-      render: (val) => (
+      key: 'currentTheoretical',
+      title: 'Stock Théorique',
+      render: (val, row) => (
         <div className="flex flex-col">
           <span className="font-black text-text-muted">{val}</span>
-          <span className="text-[0.6rem] uppercase font-bold opacity-50">{t('s.theorique')}</span>
+          {row.reservedUndelivered > 0 && (
+            <span className="text-[0.6rem] text-orange-500 font-bold">
+              +{row.reservedUndelivered} non livré(s)
+            </span>
+          )}
         </div>
-      )
+      ),
+    },
+    {
+      key: 'currentPhysical',
+      title: 'Stock Physique (Système)',
+      render: (val) => (
+        <div className="flex flex-col">
+          <span className="font-black text-emerald-600 dark:text-emerald-400">{val}</span>
+          <span className="text-[0.6rem] uppercase font-bold opacity-50">En magasin</span>
+        </div>
+      ),
     },
     {
       key: 'count',
@@ -278,7 +526,7 @@ const PhysicalInventory = () => {
           onChange={(val) => handleCountChange(row.id, val)}
           className="w-24 font-black text-primary border-primary/30"
         />
-      )
+      ),
     },
     {
       key: 'discrepancy',
@@ -287,15 +535,14 @@ const PhysicalInventory = () => {
         if (val === 0) return <Tag color="success">{t('s.ok_0')}</Tag>;
         if (val < 0) return <Tag color="error">Perte ({val})</Tag>;
         return <Tag color="warning">Surplus (+{val})</Tag>;
-      }
-    }
+      },
+    },
   ];
 
   const totalDiscrepancies = auditData.filter(d => d.discrepancy !== 0).length;
 
   return (
     <div className="animate-fade-in space-y-4">
-      {/* Commandes — carte distincte du tableau */}
       <Toolbar
         className="no-print"
         right={
@@ -304,13 +551,13 @@ const PhysicalInventory = () => {
             description={t('s.cela_mettra_a_jour_les_stocks_du_systeme_pou')}
             onConfirm={handleValidateAudit}
           >
-            <Button type="primary" loading={isValidating} icon={!isValidating && <CheckCircleOutlined />} disabled={totalDiscrepancies === 0 || !online} >
+            <Button type="primary" loading={isValidating} icon={!isValidating && <CheckCircleOutlined />} disabled={totalDiscrepancies === 0 || !online}>
               {t('s.valider_le_comptage')}
             </Button>
           </Popconfirm>
         }
       >
-        <span className="flex items-center gap-1.5 text-[0.76rem] text-text-secondary pr-1">
+        <span className="flex items-center gap-1.5 text-[0.76rem] text-text-secondary pr-1 font-bold">
           <AuditOutlined className="text-primary" />
           {currentStore?.name}
         </span>
@@ -318,7 +565,9 @@ const PhysicalInventory = () => {
           Historique (Excel)
         </Button>
         <Button icon={<DownloadOutlined />} onClick={handleExportExcel}>{t('s.inventaire_excel')}</Button>
-        <Button icon={<PrinterOutlined />} onClick={handlePrint}>{t('s.imprimer')}</Button>
+        <Button icon={<PrinterOutlined />} onClick={handlePrint}>
+          Imprimer / PDF (42 lignes/page)
+        </Button>
         <Button icon={<ReloadOutlined />} onClick={() => setCounts({})}>{t('s.reinitialiser')}</Button>
       </Toolbar>
 
@@ -326,12 +575,11 @@ const PhysicalInventory = () => {
         <div className="no-print px-4 py-2.5 bg-orange-500/10 border border-orange-500/20 rounded-xl flex items-center gap-2.5">
           <WarningOutlined className="text-orange-500 shrink-0" />
           <p className="text-[0.78rem] text-orange-700 dark:text-orange-400">
-            <strong>{totalDiscrepancies} écart{totalDiscrepancies > 1 ? 's' : ''}</strong> détecté{totalDiscrepancies > 1 ? 's' : ''} — la validation ajustera les stocks.
+            <strong>{totalDiscrepancies} écart{totalDiscrepancies > 1 ? 's' : ''}</strong> détecté{totalDiscrepancies > 1 ? 's' : ''} — la validation corrigera le <strong>Stock Physique</strong> à la valeur comptée et ajustera le <strong>Stock Théorique</strong> du même écart.
           </p>
         </div>
       )}
 
-      {/* Données */}
       <Panel noPadding className="no-print">
         <Table
           columns={columns}
@@ -341,56 +589,6 @@ const PhysicalInventory = () => {
           emptyDescription={t('s.ajoutez_des_produits_au_catalogue_pour_comme')}
         />
       </Panel>
-
-      {/* Print Template */}
-      <div className="print-only hidden p-10 bg-white text-black">
-        <style>
-          {`
-            @media print {
-              aside, header, footer { display: none !important; }
-              main { margin: 0 !important; padding: 0 !important; }
-              .no-print { display: none !important; }
-              .print-only { display: block !important; }
-              body { background: white !important; }
-              table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-              th, td { border: 1px solid #000; padding: 12px; text-align: left; }
-              th { background-color: #f8f9fa !important; -webkit-print-color-adjust: exact; }
-              .header { text-align: center; margin-bottom: 30px; }
-            }
-          `}
-        </style>
-        <div className="header">
-          <h1 className="text-xl font-bold">{t('s.fiche_d_inventaire_physique')}</h1>
-          <p className="text-xl">{currentStore?.name}</p>
-          <p className="text-sm text-gray-500">Date : {new Date().toLocaleDateString('fr-FR')}</p>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>{t('s.categorie')}</th>
-              <th>{t('s.article')}</th>
-              <th>{t('s.theorique')}</th>
-              <th>{t('s.physique')}</th>
-              {/* Colonne laissée vide pour le comptage manuel sur papier */}
-              <th style={{ width: '120px' }}></th>
-              <th>{t('s.ecart')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditData.map(item => (
-              <tr key={item.id}>
-                <td>{item.category}</td>
-                <td>{item.name}</td>
-                <td>{item.stock}</td>
-                <td>{item.count}</td>
-                {/* Cellule laissée vide pour l'écriture manuelle */}
-                <td></td>
-                <td>{item.discrepancy}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 };

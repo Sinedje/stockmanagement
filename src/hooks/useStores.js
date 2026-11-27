@@ -10,8 +10,8 @@ import {
   deleteStore as apiDeleteStore,
   createTransfer as apiCreateTransfer,
   receiveTransfer as apiReceiveTransfer,
-  createStockEntry as apiCreateStockEntry,
 } from '../services/storeService';
+import { hasSupabaseSession } from '../services/supabaseData';
 import { useStore } from '../context/StoreContext';
 
 const useStores = () => {
@@ -27,12 +27,14 @@ const useStores = () => {
     createTransfer: storeCreateTransfer,
     receiveTransfer: storeReceiveTransfer,
     stockEntries,
+    cancelStockEntry,
     breakages,
     declareBreakage,
     repackagings,
     createRepackaging,
     refreshProducts,
     refreshTransfers,
+    currentUser,
   } = useStore();
 
   const [loading, setLoading] = useState(false);
@@ -72,33 +74,60 @@ const useStores = () => {
     }
   }, [storeDeleteStore]);
 
-  const createTransfer = useCallback(async (toStoreId, items, notes) => {
+  const createTransfer = useCallback(async (toStoreId, items, notes, fromStoreIdOverride = null) => {
     setLoading(true);
     setError(null);
+    const effectiveFromStoreId = fromStoreIdOverride || activeStoreId;
     try {
-      const result = storeCreateTransfer(toStoreId, items, notes);
+      const liveSupabase = await hasSupabaseSession();
+      if (liveSupabase) {
+        const saved = await apiCreateTransfer({
+          reference: `TRF-${String((transfers?.length || 0) + 1).padStart(4, '0')}`,
+          date: new Date().toISOString(),
+          fromStoreId: effectiveFromStoreId,
+          toStoreId,
+          items,
+          initiatedBy: currentUser?.name || 'Inconnu',
+          notes: notes || '',
+        });
+        await Promise.all([refreshProducts(), refreshTransfers()]);
+        return saved;
+      }
+
+      const result = storeCreateTransfer(toStoreId, items, notes, effectiveFromStoreId);
       await apiCreateTransfer(result);
-      await refreshProducts(); // Resync local physical stock with DB
-      await refreshTransfers(); // Get correct MongoDB _id for the new transfer
+      await Promise.all([refreshProducts(), refreshTransfers()]);
       return result;
     } catch (err) {
       setError(err.message);
+      throw err;
     } finally {
       setLoading(false);
     }
-  }, [storeCreateTransfer, refreshProducts, refreshTransfers]);
+  }, [activeStoreId, currentUser, transfers?.length, storeCreateTransfer, refreshProducts, refreshTransfers]);
 
   const receiveTransfer = useCallback(async (transferId) => {
+    setLoading(true);
     setError(null);
+    const receivedBy = currentUser?.name || 'Inconnu';
     try {
-      await apiReceiveTransfer(transferId);
-      await refreshProducts(); // Resync destination local physical stock with DB
-      await refreshTransfers(); // Update status of transfer from backend
-      storeReceiveTransfer(transferId);
+      const liveSupabase = await hasSupabaseSession();
+      await apiReceiveTransfer(transferId, receivedBy);
+      if (liveSupabase) {
+        // En mode Supabase, receive_transfer met déjà à jour le stock destination et le transfert :
+        // on recharge directement depuis la base sans re-appliquer storeReceiveTransfer (qui doublerait les quantités).
+        await Promise.all([refreshProducts(), refreshTransfers()]);
+      } else {
+        await Promise.all([refreshProducts(), refreshTransfers()]);
+        storeReceiveTransfer(transferId);
+      }
     } catch (err) {
       setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
     }
-  }, [storeReceiveTransfer, refreshProducts, refreshTransfers]);
+  }, [currentUser, storeReceiveTransfer, refreshProducts, refreshTransfers]);
 
   return {
     stores,
@@ -112,6 +141,8 @@ const useStores = () => {
     createTransfer,
     receiveTransfer,
     stockEntries,
+    cancelStockEntry,
+    currentUser,
     breakages,
     declareBreakage,
     repackagings,

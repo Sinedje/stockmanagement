@@ -2,10 +2,24 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { createUploadMiddleware } from './src/server/imageUploadHandler.js'
+
+function imageUploadPlugin() {
+  return {
+    name: 'image-upload-endpoint',
+    configureServer(server) {
+      server.middlewares.use(createUploadMiddleware());
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(createUploadMiddleware());
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
+    imageUploadPlugin(),
     react(),
     tailwindcss(),
 

@@ -6,7 +6,20 @@
  * Otherwise, operations are simulated in-memory (local state is managed by the hook).
  */
 import api from './api';
-import { hasSupabaseSession, fetchProducts as sbProducts, fetchCategories as sbCategories , createProduct as sbCreateProduct, importProducts as sbImportProducts, updateProduct as sbUpdateProduct, deleteProduct as sbDeleteProduct, createCategory as sbCreateCategory } from './supabaseData';
+import {
+  hasSupabaseSession,
+  fetchProducts as sbProducts,
+  fetchCategories as sbCategories,
+  createProduct as sbCreateProduct,
+  importProducts as sbImportProducts,
+  updateProduct as sbUpdateProduct,
+  deleteProduct as sbDeleteProduct,
+  createCategory as sbCreateCategory,
+  renameCategory as sbRenameCategory,
+  deleteCategoryByName as sbDeleteCategoryByName,
+  bulkUpdateProductPrices as sbBulkUpdateProductPrices,
+  syncProductImagesAcrossStores as sbSyncProductImagesAcrossStores,
+} from './supabaseData';
 
 const simulateDelay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,14 +53,29 @@ export const importProducts = async (productsData) => {
   return { message: "Mock import successful" };
 };
 
-export const updateProduct = async (id, updates) => {
-  if (await hasSupabaseSession()) return sbUpdateProduct(id, updates);
+export const updateProduct = async (id, updates, options = {}) => {
+  if (await hasSupabaseSession()) return sbUpdateProduct(id, updates, options);
   if (import.meta.env.VITE_API_URL) {
-    const response = await api.put(`/products/${id}`, updates);
+    const response = await api.put(`/products/${id}`, { ...updates, options });
     return response.data;
   }
   await simulateDelay();
   return { id, ...updates };
+};
+
+export const bulkUpdateProductPrices = async (params) => {
+  if (await hasSupabaseSession()) return sbBulkUpdateProductPrices(params);
+  if (import.meta.env.VITE_API_URL) {
+    const response = await api.post('/products/bulk-update-prices', params);
+    return response.data;
+  }
+  await simulateDelay();
+  return { count: 0, updatedProducts: [] };
+};
+
+export const syncProductImagesAcrossStores = async () => {
+  if (await hasSupabaseSession()) return sbSyncProductImagesAcrossStores();
+  return { count: 0 };
 };
 
 export const deleteProduct = async (id) => {
@@ -88,4 +116,16 @@ export const createCategory = async (name) => {
   }
   await simulateDelay();
   return { name };
+};
+
+export const renameCategory = async (oldName, newName) => {
+  if (await hasSupabaseSession()) return sbRenameCategory(oldName, newName);
+  await simulateDelay();
+  return { oldName, newName };
+};
+
+export const deleteCategoryByName = async (catName, reassignTo = '') => {
+  if (await hasSupabaseSession()) return sbDeleteCategoryByName(catName, reassignTo);
+  await simulateDelay();
+  return { deleted: catName, reassignedTo: reassignTo };
 };

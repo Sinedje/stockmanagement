@@ -6,9 +6,12 @@ import DeliveriesPanel from '../components/storekeeper/DeliveriesPanel';
 import StorekeeperInvoices from '../components/storekeeper/StorekeeperInvoices';
 import ProductList from '../components/cashier/ProductList';
 import ReleaseNotes from '../components/manager/ReleaseNotes';
+import TransferManager from '../components/manager/TransferManager';
+import BreakagePanel from '../components/manager/BreakagePanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
 import { useAuth } from '../context/AuthContext';
-import { AlertOutlined, CarOutlined, DashboardOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, ProfileOutlined } from '@ant-design/icons';
+import { useStores } from '../hooks';
+import { AlertOutlined, CarOutlined, DashboardOutlined, DropboxOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, ProfileOutlined, SwapOutlined } from '@ant-design/icons';
 
 const sidebarItems = [
   { id: 'deliveries', label: 'Livraisons', icon: CarOutlined },
@@ -16,6 +19,8 @@ const sidebarItems = [
   { id: 'invoices', labelKey: 's.liste_des_factures', icon: FileTextOutlined },
   { id: 'price_surveillance', label: 'Surveillance Prix Bas', icon: AlertOutlined },
   { id: 'inventory', labelKey: 's.etat_du_stock', icon: InboxOutlined },
+  { id: 'transfers', label: 'Transferts inter-magasins', icon: SwapOutlined },
+  { id: 'breakage', label: 'Casses & reconditionnement', icon: DropboxOutlined },
 ];
 
 // Sections adressables pour ce rôle : une URL hors de cette liste retombe sur l'accueil.
@@ -24,7 +29,13 @@ const SECTIONS = sidebarItems.flatMap(n => n.children ? n.children.map(c => c.id
 const StorekeeperDashboard = () => {
   const t = useT();
   const { currentUser } = useAuth();
+  const { transfers = [], activeStoreId } = useStores();
   const [activeTab, setActiveTab] = useSectionRoute(SECTIONS, 'deliveries');
+
+  const myStoreId = currentUser?.storeId || activeStoreId;
+  const pendingIncomingTransfers = transfers.filter(
+    tr => String(tr.toStoreId) === String(myStoreId) && tr.status === 'in_transit'
+  ).length;
 
   const titles = { 
     deliveries: t('s.gestion_des_livraisons'), 
@@ -32,6 +43,8 @@ const StorekeeperDashboard = () => {
     invoices: t('s.journal_des_factures'),
     price_surveillance: 'Surveillance Prix Bas',
     inventory: t('s.consultation_du_stock'),
+    transfers: 'Transferts inter-magasins',
+    breakage: 'Casses & reconditionnement',
   };
   
   const subtitles = { 
@@ -40,11 +53,17 @@ const StorekeeperDashboard = () => {
     invoices: 'Consulter l\'historique des ventes de votre magasin',
     price_surveillance: 'Surveiller les factures avec articles vendus sous le prix minimum',
     inventory: t('s.visualiser_les_quantites_disponibles_en_maga'),
+    transfers: 'Effectuer et réceptionner des transferts uniquement pour votre magasin',
+    breakage: 'Déclarer des casses et reconditionner uniquement le stock de votre magasin',
   };
 
   return (
     <DashboardLayout
-      items={sidebarItems.map(i => ({ ...i, label: i.labelKey ? t(i.labelKey) : i.label }))}
+      items={sidebarItems.map(i => ({
+        ...i,
+        label: i.labelKey ? t(i.labelKey) : i.label,
+        ...(i.id === 'transfers' && pendingIncomingTransfers > 0 ? { badge: pendingIncomingTransfers } : {}),
+      }))}
       activeItem={activeTab}
       onItemClick={setActiveTab}
       title={titles[activeTab]}
@@ -55,6 +74,8 @@ const StorekeeperDashboard = () => {
       {activeTab === 'invoices' && <StorekeeperInvoices />}
       {activeTab === 'price_surveillance' && <BelowMinPriceSurveillance />}
       {activeTab === 'inventory' && <ProductList />}
+      {activeTab === 'transfers' && <TransferManager scopedToUserStore={true} />}
+      {activeTab === 'breakage' && <BreakagePanel scopedToUserStore={true} />}
     </DashboardLayout>
   );
 };

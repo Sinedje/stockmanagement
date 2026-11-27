@@ -1,19 +1,17 @@
 import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import AuthContext from './AuthContext';
-import { fetchProducts, importProducts as apiImportProducts } from '../services/productService';
+import { fetchProducts, fetchCategories, importProducts as apiImportProducts, syncProductImagesAcrossStores as apiSyncProductImages } from '../services/productService';
 import { fetchSales } from '../services/saleService';
 import { fetchUsers } from '../services/userService';
-import { fetchStores } from '../services/storeService';
-import { fetchTransfers } from '../services/storeService';
-import { fetchStockEntries } from '../services/storeService';
-import { fetchCustomers } from '../services/customerService';
-import { fetchCustomerTransactions } from '../services/customerService';
+import { fetchStores, fetchTransfers, fetchStockEntries, cancelStockEntry as apiCancelStockEntry } from '../services/storeService';
+import { fetchCustomers, fetchCustomerTransactions, cancelCustomerDeposit as apiCancelCustomerDeposit } from '../services/customerService';
+import { isDepositCancelled, isExchangeCreditDeposit, getSaleDepositUsed, computeCustomerDepositLedger, getNextSequentialRefundNumber, getSaleReturnedQuantitiesMap, getItemDeliveryMetrics } from '../utils/businessRules';
 import { fetchBreakages } from '../services/breakageService';
 import { fetchRepackagings } from '../services/breakageService';
 import { fetchCompanySettings, updateCompanySettings as apiUpdateCompanySettings } from '../services/settingsService';
 import { putCache, getCache } from '../offline/cache';
 import { subscribeToChanges } from '../services/realtime';
-import { hasSupabaseSession } from '../services/supabaseData';
+import { hasSupabaseSession, reconcileCustomerBalancesInDb } from '../services/supabaseData';
 import { fetchExpenses, fetchVersements, fetchCashReports } from '../services/saleService';
 
 const StoreContext = createContext();
@@ -125,15 +123,16 @@ export const StoreProvider = ({ children }) => {
       // (code lettre A, B, C…). Sans elle, leur code est toujours 'X'.
       ['users', fetchUsers, ALL],
       ['transfers', fetchTransfers, ALL],
-      ['stockEntries', fetchStockEntries, BACK_OFFICE],
+      ['stockEntries', fetchStockEntries, ALL],
       ['customers', fetchCustomers, ALL],
       ['customerTransactions', fetchCustomerTransactions, ALL],
-      ['breakages', fetchBreakages, BACK_OFFICE],
-      ['repackagings', fetchRepackagings, BACK_OFFICE],
+      ['breakages', fetchBreakages, ALL],
+      ['repackagings', fetchRepackagings, ALL],
       ['companySettings', fetchCompanySettings, ALL],
       ['expenses', fetchExpenses, ALL],
       ['versements', fetchVersements, ALL],
       ['cashReports', fetchCashReports, ALL],
+      ['categories', fetchCategories, ALL],
     ];
 
     const loadData = async () => {
@@ -183,7 +182,17 @@ export const StoreProvider = ({ children }) => {
           setActiveStoreId(match ? (match._id || match.id) : (stores[0]._id || stores[0].id));
         }
       }
-      if (get(1)) { setAllProducts(norm(get(1))); const uniqueCats = [...new Set(get(1).map(p => p.category).filter(Boolean))]; setCategories(uniqueCats); }
+      if (get(1)) {
+        setAllProducts(norm(get(1)));
+        const prodCats = get(1).map(p => p.category).filter(Boolean);
+        const dbCats = Array.isArray(get(14))
+          ? get(14).map(c => (typeof c === 'string' ? c : c?.name)).filter(Boolean)
+          : [];
+        setCategories([...new Set([...dbCats, ...prodCats])]);
+      } else if (Array.isArray(get(14))) {
+        const dbCats = get(14).map(c => (typeof c === 'string' ? c : c?.name)).filter(Boolean);
+        setCategories([...new Set(dbCats)]);
+      }
       if (get(2)) setAllSales(norm(get(2)));
       if (get(3)) setUsers(norm(get(3)));
       if (get(4)) setTransfers(norm(get(4)));
@@ -257,7 +266,26 @@ export const StoreProvider = ({ children }) => {
         case 'stores': return upsert(setStores);
         case 'products': return upsert(setAllProducts);
         case 'customers': return upsert(setCustomers);
-        case 'customer_transactions': return upsert(setCustomerTransactions);
+        case 'customer_transactions':
+          return setCustomerTransactions((prev) => {
+            if (event === 'DELETE') return prev.filter((x) => String(x.id) !== String(id));
+            const next = { ...row, id };
+            const cleaned = prev.filter((x) => {
+              if (String(x.id) === String(id)) return true;
+              if (
+                String(x.id).startsWith('local-dep-') &&
+                x.reference &&
+                next.reference &&
+                String(x.reference) === String(next.reference)
+              ) {
+                return false;
+              }
+              return true;
+            });
+            return cleaned.some((x) => String(x.id) === String(id))
+              ? cleaned.map((x) => (String(x.id) === String(id) ? { ...x, ...next } : x))
+              : [next, ...cleaned];
+          });
         case 'expenses': return upsert(setExpenses);
         case 'versements': return upsert(setVersements);
         case 'cash_reports': return upsert(setCashReports);
@@ -337,13 +365,14 @@ export const StoreProvider = ({ children }) => {
     try {
       const data = await fetchProducts();
       if (data) {
-        const norm = (arr) => arr.map(i => ({ ...i, id: i._id || i.id }));
-        setAllProducts(norm(data));
+        const normalized = norm(data);
+        setAllProducts(normalized);
+        putCache('products', normalized);
       }
     } catch (e) {
       console.warn('Erreur lors du rafraîchissement des produits:', e);
     }
-  }, []);
+  }, [norm]);
 
   const refreshSales = useCallback(async () => {
     try {
@@ -361,13 +390,25 @@ export const StoreProvider = ({ children }) => {
     try {
       const data = await fetchTransfers();
       if (data) {
-        const norm = (arr) => arr.map(i => ({ ...i, id: i._id || i.id }));
         setTransfers(norm(data));
       }
     } catch (e) {
       console.warn('Erreur lors du rafraîchissement des transferts:', e);
     }
-  }, []);
+  }, [norm]);
+
+  const refreshCustomers = useCallback(async () => {
+    try {
+      const [custData, txData] = await Promise.all([
+        fetchCustomers(),
+        fetchCustomerTransactions(),
+      ]);
+      if (custData) setCustomers(norm(custData));
+      if (txData) setCustomerTransactions(norm(txData));
+    } catch (e) {
+      console.warn('Erreur lors du rafraîchissement des clients:', e);
+    }
+  }, [norm]);
 
   // Filter products and sales for the active store with robust store ID comparison
   const isSameStore = useCallback((itemStoreId, activeId) => {
@@ -401,13 +442,13 @@ export const StoreProvider = ({ children }) => {
   const updateUser = useCallback((id, updates) => {
     // id can be _id string or numeric id
     setUsers(prev => prev.map(u =>
-      (u._id === id || u.id === id) ? { ...u, ...updates } : u
+      (String(u._id) === String(id) || String(u.id) === String(id)) ? { ...u, ...updates } : u
     ));
   }, []);
 
   const toggleUserStatus = useCallback((id) => {
     setUsers(prev => prev.map(u =>
-      (u._id === id || u.id === id) ? { ...u, isActive: !u.isActive } : u
+      (String(u._id) === String(id) || String(u.id) === String(id)) ? { ...u, isActive: !(u.isActive !== false) } : u
     ));
   }, []);
 
@@ -436,7 +477,54 @@ export const StoreProvider = ({ children }) => {
   }, [activeStoreId, stores]);
 
   const addCategory = useCallback((category) => {
-    setCategories(prev => prev.includes(category) ? prev : [...prev, category]);
+    const trimmed = String(category || '').trim();
+    if (!trimmed) return;
+    setCategories(prev => prev.includes(trimmed) ? prev : [...prev, trimmed]);
+  }, []);
+
+  const renameCategory = useCallback((oldName, newName) => {
+    const oldTrimmed = String(oldName || '').trim();
+    const newTrimmed = String(newName || '').trim();
+    if (!oldTrimmed || !newTrimmed || oldTrimmed === newTrimmed) return;
+
+    setCategories(prev => {
+      const mapped = prev.map(c => c === oldTrimmed ? newTrimmed : c);
+      return [...new Set(mapped)];
+    });
+
+    setAllProducts(prev => {
+      const updated = prev.map(p =>
+        String(p.category || '').trim() === oldTrimmed
+          ? { ...p, category: newTrimmed }
+          : p
+      );
+      putCache('products', updated);
+      return updated;
+    });
+  }, []);
+
+  const removeCategory = useCallback((catName, reassignTo = '') => {
+    const catTrimmed = String(catName || '').trim();
+    const nextCat = String(reassignTo || '').trim();
+    if (!catTrimmed) return;
+
+    setCategories(prev => {
+      const filtered = prev.filter(c => c !== catTrimmed);
+      if (nextCat && !filtered.includes(nextCat)) {
+        return [...filtered, nextCat];
+      }
+      return filtered;
+    });
+
+    setAllProducts(prev => {
+      const updated = prev.map(p =>
+        String(p.category || '').trim() === catTrimmed
+          ? { ...p, category: nextCat }
+          : p
+      );
+      putCache('products', updated);
+      return updated;
+    });
   }, []);
 
   const addProduct = useCallback((product) => {
@@ -506,6 +594,27 @@ export const StoreProvider = ({ children }) => {
       const sourceProducts = prev.filter(p => isSameStore(p.storeId, sourceStore.id));
       if (sourceProducts.length === 0) return prev;
 
+      // Map des images source par nom pour synchroniser les articles existants
+      const sourceImageMap = new Map();
+      sourceProducts.forEach(sp => {
+        if (sp.image || sp.image_path) {
+          sourceImageMap.set((sp.name || '').toLowerCase().trim(), {
+            image: sp.image || sp.image_path,
+            image_path: sp.image_path || sp.imagePath || null,
+          });
+        }
+      });
+
+      // Synchroniser les images sur les articles existants dans les autres magasins qui n'en ont pas
+      const updatedPrev = prev.map(p => {
+        const norm = (p.name || '').toLowerCase().trim();
+        if ((!p.image && !p.image_path) && sourceImageMap.has(norm)) {
+          const imgInfo = sourceImageMap.get(norm);
+          return { ...p, image: imgInfo.image, image_path: imgInfo.image_path, imagePath: imgInfo.image_path };
+        }
+        return p;
+      });
+
       // Clés existantes dans toute la base (name + storeId)
       const existingMap = new Set(prev.map(p => `${(p.name || '').toLowerCase().trim()}_${String(p.storeId)}`));
       const newItems = [];
@@ -527,7 +636,7 @@ export const StoreProvider = ({ children }) => {
         });
       });
 
-      const updated = [...prev, ...newItems];
+      const updated = [...updatedPrev, ...newItems];
       // Mettre à jour le cache local pour persister immédiatement
       putCache('products', updated);
 
@@ -537,6 +646,11 @@ export const StoreProvider = ({ children }) => {
           console.warn('Persistance distante des articles répliqués différée :', err.message);
         });
       }
+
+      // Synchroniser également les images distantes dans Supabase
+      apiSyncProductImages().catch(err => {
+        console.warn('Synchronisation distante des images différée :', err.message);
+      });
 
       return updated;
     });
@@ -550,10 +664,61 @@ export const StoreProvider = ({ children }) => {
   }, [stores, isSameStore]);
 
 
-  const updateProduct = useCallback((id, updates) => {
-    setAllProducts(prev => prev.map(p =>
-      (p._id === id || p.id === id) ? { ...p, ...updates } : p
-    ));
+  const updateProduct = useCallback((id, updates, options = {}) => {
+    setAllProducts(prev => {
+      const target = prev.find(p => p._id === id || p.id === id);
+      const productName = updates.name || target?.name;
+
+      return prev.map(p => {
+        if (p._id === id || p.id === id) {
+          return { ...p, ...updates };
+        }
+        // Si c'est le même article dans un autre magasin :
+        if (productName && p.name === productName) {
+          const propagated = {};
+          // L'image d'un article s'applique AUTOMATIQUEMENT à tous les magasins
+          if (updates.image !== undefined) propagated.image = updates.image;
+          if (updates.imagePath !== undefined) propagated.imagePath = updates.imagePath;
+          if (updates.image_path !== undefined) propagated.image_path = updates.image_path;
+
+          // Les prix et métadonnées ne se propagent que si applyToAllStores est coché
+          if (options.applyToAllStores) {
+            if (updates.price !== undefined) propagated.price = updates.price;
+            if (updates.cost !== undefined) propagated.cost = updates.cost;
+            if (updates.minPrice !== undefined) propagated.minPrice = updates.minPrice;
+            if (updates.category !== undefined) propagated.category = updates.category;
+            if (updates.designation !== undefined) propagated.designation = updates.designation;
+          }
+          if (Object.keys(propagated).length > 0) {
+            return { ...p, ...propagated };
+          }
+        }
+        return p;
+      });
+    });
+  }, []);
+
+  const bulkUpdateProductPrices = useCallback((updatedProducts = []) => {
+    if (!updatedProducts || updatedProducts.length === 0) return;
+    const map = new Map();
+    for (const p of updatedProducts) {
+      if (p.id) map.set(String(p.id), p);
+      if (p._id) map.set(String(p._id), p);
+      if (p.storeId && p.name) map.set(`${p.storeId}_${p.name}`, p);
+    }
+
+    setAllProducts(prev => prev.map(p => {
+      const hit = map.get(String(p.id)) || map.get(String(p._id)) || map.get(`${p.storeId}_${p.name}`);
+      if (hit) {
+        return {
+          ...p,
+          price: hit.price !== undefined ? hit.price : p.price,
+          cost: hit.cost !== undefined ? hit.cost : p.cost,
+          minPrice: hit.minPrice !== undefined ? hit.minPrice : (p.minPrice ?? hit.price),
+        };
+      }
+      return p;
+    }));
   }, []);
 
   const deleteProduct = useCallback((id) => {
@@ -563,13 +728,16 @@ export const StoreProvider = ({ children }) => {
   const bulkUpdateStock = useCallback((items, entryMeta = {}) => {
     setAllProducts(prev => prev.map(p => {
       // Match by either MongoDB string id or legacy numeric id
-      const entry = items.find(item => item.productId === p._id || item.productId === p.id);
+      const entry = items.find(item => String(item.productId) === String(p._id) || String(item.productId) === String(p.id));
       if (entry) {
+        const minSell = Number(entry.minSellingPrice ?? 0);
         return {
           ...p,
-          stock: p.stock + entry.quantity,
-          physicalStock: (p.physicalStock ?? p.stock) + entry.quantity,
-          cost: entry.cost || p.cost
+          stock: p.stock + Number(entry.quantity || 0),
+          physicalStock: (p.physicalStock ?? p.stock) + Number(entry.quantity || 0),
+          cost: Number(entry.cost) > 0 ? Number(entry.cost) : p.cost,
+          price: minSell > 0 ? minSell : p.price,
+          minPrice: minSell > 0 ? minSell : (p.minPrice ?? p.price),
         };
       }
       return p;
@@ -582,51 +750,126 @@ export const StoreProvider = ({ children }) => {
         date: new Date().toISOString(),
         supplier: entryMeta.supplier || 'Non spécifié',
         noteNumber: entryMeta.noteNumber || '',
-        storeId: activeStoreId,
+        storeId: entryMeta.storeId || activeStoreId,
         items: items.map(item => ({ ...item })),
-        totalCost: items.reduce((sum, i) => sum + (i.quantity * (i.cost || 0)), 0),
-        createdBy: entryMeta.createdBy || 'Manager',
+        totalCost: items.reduce((sum, i) => sum + (Number(i.quantity || 0) * Number(i.cost || 0)), 0),
+        createdBy: entryMeta.createdBy || currentUser?.name || 'Manager',
       }, ...prev]);
     }
-  }, [activeStoreId]);
+  }, [activeStoreId, currentUser]);
 
   const addStockEntry = useCallback((entry) => {
-    const normalized = { ...entry, id: entry._id || entry.id };
-    setStockEntries(prev => [normalized, ...prev]);
+    const items = entry.items || [];
+    const computedTotalCost = items.reduce(
+      (sum, item) => sum + (Number(item.quantity || 0) * Number(item.cost || 0)),
+      0
+    );
+    const normalized = {
+      ...entry,
+      id: entry._id || entry.id,
+      date: entry.date || new Date().toISOString(),
+      totalCost: entry.totalCost && Number(entry.totalCost) > 0 ? Number(entry.totalCost) : computedTotalCost,
+    };
+    setStockEntries(prev => [normalized, ...prev.filter(e => e.id !== normalized.id)]);
+
+    // Mettre à jour immédiatement le prix minimum / catalogue et le coût des produits en mémoire
+    if (items.length > 0) {
+      setAllProducts(prev => prev.map(p => {
+        const matched = items.find(i => String(i.productId || i.product_id) === String(p.id) || String(i.productId || i.product_id) === String(p._id));
+        if (!matched) return p;
+        const minSell = Number(matched.minSellingPrice ?? matched.min_selling_price ?? 0);
+        const costVal = Number(matched.cost || 0);
+        return {
+          ...p,
+          ...(costVal > 0 ? { cost: costVal } : {}),
+          ...(minSell > 0 ? { price: minSell, minPrice: minSell } : {}),
+        };
+      }));
+    }
   }, []);
 
+  const cancelStockEntry = useCallback(async (entryId, options = {}) => {
+    // 1. Trouver le bon d'entrée immédiatement
+    const entryToCancel = stockEntries.find(e => String(e.id) === String(entryId) || String(e._id) === String(entryId));
+    if (!entryToCancel || entryToCancel.status === 'cancelled') {
+      return;
+    }
+
+    const cancellingUser = options.cancelledBy || currentUser?.name || 'Inconnu';
+    const nowIso = new Date().toISOString();
+
+    // 2. Persister d'abord côté Supabase / API pour garantir la cohérence et éviter toute double déduction
+    await apiCancelStockEntry(entryToCancel.id || entryId, { cancelledBy: cancellingUser });
+
+    // 3. Mettre à jour l'état local des bons d'entrée
+    setStockEntries(prev => prev.map(e => (String(e.id) === String(entryId) || String(e._id) === String(entryId))
+      ? { ...e, status: 'cancelled', cancelledAt: nowIso, cancelledBy: cancellingUser }
+      : e
+    ));
+
+    // 4. Déduire immédiatement les quantités des articles du stock théorique et physique localement
+    const items = entryToCancel.items || [];
+    setAllProducts(pPrev => pPrev.map(p => {
+      const item = items.find(i => 
+        String(i.productId || i.product_id) === String(p.id) || 
+        String(i.productId || i.product_id) === String(p._id) ||
+        ((i.name || '').toLowerCase().trim() === (p.name || '').toLowerCase().trim() && String(p.storeId) === String(entryToCancel.storeId))
+      );
+      if (item && !p.isNonInventory) {
+        const qty = Number(item.quantity) || 0;
+        return {
+          ...p,
+          stock: Math.max(0, (Number(p.stock) || 0) - qty),
+          physicalStock: Math.max(0, (Number(p.physicalStock ?? p.stock) || 0) - qty),
+        };
+      }
+      return p;
+    }));
+
+    // 5. Resynchroniser les produits depuis le serveur
+    try {
+      await refreshProducts();
+    } catch (err) {
+      console.warn('Erreur lors du rafraîchissement des produits après annulation:', err.message);
+    }
+  }, [stockEntries, currentUser, refreshProducts]);
+
   // NOUVEAU: Déclaration de casse
-  const declareBreakage = useCallback((productId, quantity, reason) => {
+  const declareBreakage = useCallback((productId, quantity, reason, storeIdOverride = null) => {
+    const targetStoreId = storeIdOverride || activeStoreId;
     let sourceProduct = null;
     let breakageRecord = null;
     let newProductName = "";
 
     setAllProducts(prev => {
       const newProducts = [...prev];
-      const productIndex = newProducts.findIndex(p => p._id === productId || p.id === productId);
+      const productIndex = newProducts.findIndex(p => String(p._id || p.id) === String(productId));
 
       if (productIndex !== -1) {
         sourceProduct = { ...newProducts[productIndex] };
+        const effectiveStoreId = targetStoreId || sourceProduct.storeId;
         // Déduire le stock du produit d'origine
         newProducts[productIndex] = {
           ...sourceProduct,
-          stock: Math.max(0, sourceProduct.stock - quantity),
-          physicalStock: Math.max(0, sourceProduct.physicalStock - quantity)
+          stock: Math.max(0, Number(sourceProduct.stock || 0) - quantity),
+          physicalStock: Math.max(0, Number(sourceProduct.physicalStock ?? sourceProduct.stock ?? 0) - quantity)
         };
 
         newProductName = `[Casse] ${sourceProduct.name}`;
 
         // Chercher si le produit dérivé "Casse" existe déjà dans ce magasin
-        const breakageProductIndex = newProducts.findIndex(p => p.name === newProductName && p.storeId === activeStoreId);
+        const breakageProductIndex = newProducts.findIndex(
+          p => p.name === newProductName && String(p.storeId) === String(effectiveStoreId)
+        );
 
         if (breakageProductIndex !== -1) {
           newProducts[breakageProductIndex] = {
             ...newProducts[breakageProductIndex],
-            stock: newProducts[breakageProductIndex].stock + quantity,
-            physicalStock: newProducts[breakageProductIndex].physicalStock + quantity
+            stock: Number(newProducts[breakageProductIndex].stock || 0) + quantity,
+            physicalStock: Number(newProducts[breakageProductIndex].physicalStock ?? newProducts[breakageProductIndex].stock ?? 0) + quantity
           };
         } else {
-          // Créer le produit dérivé "Casse" avec un id temporaire (sera remplacé par _id du serveur)
+          // Créer le produit dérivé "Casse" avec un id temporaire (sera rafraîchi depuis le serveur)
           newProducts.push({
             id: `local-${Date.now()}`,
             name: newProductName,
@@ -636,7 +879,7 @@ export const StoreProvider = ({ children }) => {
             stock: quantity,
             physicalStock: quantity,
             minStock: 0,
-            storeId: activeStoreId,
+            storeId: effectiveStoreId,
             isBreakage: true,
             sourceProductId: productId
           });
@@ -647,15 +890,15 @@ export const StoreProvider = ({ children }) => {
 
     if (sourceProduct) {
       breakageRecord = {
-        id: breakages.length + 1,
+        id: `brk-${Date.now()}`,
         date: new Date().toISOString(),
         productId,
         productName: sourceProduct.name,
         quantity,
         reason,
-        storeId: activeStoreId,
+        storeId: targetStoreId || sourceProduct.storeId,
         createdBy: currentUser?.name || 'Manager',
-        costValue: sourceProduct.cost * quantity
+        costValue: Number(sourceProduct.cost || 0) * quantity
       };
       setBreakages(prev => [breakageRecord, ...prev]);
 
@@ -663,67 +906,103 @@ export const StoreProvider = ({ children }) => {
       setCategories(prev => prev.includes('Cartons Cassés') ? prev : [...prev, 'Cartons Cassés']);
     }
     return breakageRecord;
-  }, [activeStoreId, currentUser, breakages.length]);
+  }, [activeStoreId, currentUser]);
 
-  // NOUVEAU: Création d'un reconditionnement en sacs
-  const createRepackaging = useCallback((brokenProductId, brokenQty, newProductName, newProductQty, defaultPrice) => {
+  // NOUVEAU: Création d'un reconditionnement en sacs (1 produit ou plusieurs produits groupés)
+  const createRepackaging = useCallback((arg1, brokenQty, newProductName, newProductQty, defaultPrice, storeIdOverride = null) => {
+    const isBatchObj = arg1 && typeof arg1 === 'object' && !Array.isArray(arg1);
+    const effectiveNewName = isBatchObj ? arg1.newProductName : newProductName;
+    const effectiveNewQty = Math.max(1, parseInt(isBatchObj ? arg1.newProductQty : newProductQty, 10) || 1);
+    const effectiveDefaultPrice = Number((isBatchObj ? arg1.defaultPrice : defaultPrice) || 0);
+    const targetStoreId = (isBatchObj ? arg1.storeId : storeIdOverride) || activeStoreId;
+
+    const rawSources = isBatchObj && Array.isArray(arg1.sources) && arg1.sources.length > 0
+      ? arg1.sources
+      : [{ productId: arg1, quantity: Math.max(1, parseInt(brokenQty, 10) || 1) }];
+
     let repackingRecord = null;
-    let costPerNewUnit = 0;
 
     setAllProducts(prev => {
       const newProducts = [...prev];
-      const brokenProductIndex = newProducts.findIndex(p => p.id === brokenProductId);
+      let effectiveStoreId = targetStoreId;
+      let totalCostValue = 0;
+      let totalBrokenQty = 0;
+      const deductedSources = [];
 
-      if (brokenProductIndex !== -1) {
-        const brokenProduct = newProducts[brokenProductIndex];
-        // Déduire le stock des cartons cassés utilisés
-        newProducts[brokenProductIndex] = {
-          ...brokenProduct,
-          stock: Math.max(0, brokenProduct.stock - brokenQty),
-          physicalStock: Math.max(0, brokenProduct.physicalStock - brokenQty)
-        };
+      for (const src of rawSources) {
+        const pid = src.productId || src.id;
+        const qty = Math.max(1, parseInt(src.quantity, 10) || 1);
+        const idx = newProducts.findIndex(p => String(p._id || p.id) === String(pid));
+        if (idx !== -1) {
+          const srcProd = newProducts[idx];
+          if (!effectiveStoreId) effectiveStoreId = srcProd.storeId;
+          newProducts[idx] = {
+            ...srcProd,
+            stock: Math.max(0, Number(srcProd.stock || 0) - qty),
+            physicalStock: Math.max(0, Number(srcProd.physicalStock ?? srcProd.stock ?? 0) - qty),
+          };
+          totalCostValue += Number(srcProd.cost || 0) * qty;
+          totalBrokenQty += qty;
+          deductedSources.push({
+            productId: srcProd.id,
+            name: srcProd.name,
+            quantity: qty,
+          });
+        }
+      }
 
-        const totalCostValue = brokenProduct.cost * brokenQty;
-        costPerNewUnit = newProductQty > 0 ? totalCostValue / newProductQty : 0;
-
-        // Chercher si le nouveau produit "Sac" existe déjà
-        const newProductIndex = newProducts.findIndex(p => p.name === newProductName && p.storeId === activeStoreId);
+      if (deductedSources.length > 0) {
+        const costPerNewUnit = effectiveNewQty > 0 ? totalCostValue / effectiveNewQty : 0;
+        const targetNorm = String(effectiveNewName || '').trim().toLowerCase();
+        const newProductIndex = newProducts.findIndex(
+          p => String(p.name || '').trim().toLowerCase() === targetNorm && String(p.storeId) === String(effectiveStoreId)
+        );
+        const templateOtherStore = newProducts.find(
+          p => String(p.name || '').trim().toLowerCase() === targetNorm
+        );
 
         if (newProductIndex !== -1) {
           newProducts[newProductIndex] = {
             ...newProducts[newProductIndex],
-            stock: newProducts[newProductIndex].stock + newProductQty,
-            physicalStock: newProducts[newProductIndex].physicalStock + newProductQty,
-            // Mettre à jour le coût moyen pondéré si on veut, mais ici on garde simple
+            stock: Number(newProducts[newProductIndex].stock || 0) + effectiveNewQty,
+            physicalStock: Number(newProducts[newProductIndex].physicalStock ?? newProducts[newProductIndex].stock ?? 0) + effectiveNewQty,
           };
         } else {
-          // Créer le produit Sac
-          const maxId = Math.max(...newProducts.map(p => p.id), 0);
           newProducts.push({
-            id: maxId + 1,
-            name: newProductName,
-            category: 'Sacs de casses',
-            price: defaultPrice,
+            id: `repack-${Date.now()}`,
+            name: templateOtherStore?.name || effectiveNewName,
+            designation: templateOtherStore?.designation || templateOtherStore?.name || effectiveNewName,
+            category: templateOtherStore?.category || 'Sacs de casses',
+            price: effectiveDefaultPrice || Number(templateOtherStore?.price || 0),
             cost: costPerNewUnit,
-            stock: newProductQty,
-            physicalStock: newProductQty,
+            stock: effectiveNewQty,
+            physicalStock: effectiveNewQty,
             minStock: 0,
-            storeId: activeStoreId,
-            isRepackaged: true
+            storeId: effectiveStoreId,
+            isRepackaged: true,
           });
         }
 
+        const combinedLabel = deductedSources.length === 1
+          ? deductedSources[0].name
+          : deductedSources.map(s => `${s.quantity}× ${s.name}`).join(' + ');
+
         repackingRecord = {
-          id: repackagings.length + 1,
+          id: `rpk-${Date.now()}`,
           date: new Date().toISOString(),
-          sourceProductId: brokenProductId,
-          sourceProductName: brokenProduct.name,
-          sourceQuantity: brokenQty,
-          targetProductName: newProductName,
-          targetQuantity: newProductQty,
-          storeId: activeStoreId,
+          sources: deductedSources,
+          sourceProductId: deductedSources[0].productId,
+          sourceProductName: combinedLabel,
+          brokenProductName: combinedLabel,
+          sourceQuantity: totalBrokenQty,
+          brokenQty: totalBrokenQty,
+          targetProductName: effectiveNewName,
+          newProductName: effectiveNewName,
+          targetQuantity: effectiveNewQty,
+          newProductQty: effectiveNewQty,
+          storeId: effectiveStoreId,
           createdBy: currentUser?.name || 'Manager',
-          totalCostValue
+          totalCostValue,
         };
       }
       return newProducts;
@@ -734,7 +1013,7 @@ export const StoreProvider = ({ children }) => {
       setCategories(prev => prev.includes('Sacs de casses') ? prev : [...prev, 'Sacs de casses']);
     }
     return repackingRecord;
-  }, [activeStoreId, currentUser, repackagings.length]);
+  }, [activeStoreId, currentUser]);
 
   const addToCart = useCallback((product) => {
     setCart(prev => {
@@ -813,8 +1092,10 @@ export const StoreProvider = ({ children }) => {
     const myLastReport = sortedReports.find(r => r.cashier === (currentUser?.name || 'Inconnu') && String(r.storeId) === String(activeStoreId));
 
     // Si une clôture précédente existe, la nouvelle session démarre exactement à l'heure de cette clôture.
-    // Cela permet d'inclure toutes les factures faites entre la clôture et la nouvelle ouverture.
-    const startDate = myLastReport ? myLastReport.date : new Date().toISOString();
+    // Sinon (première ouverture), on démarre au début de la journée (00:00:00) pour inclure tous les dépôts et ventes du jour.
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const startDate = myLastReport ? myLastReport.date : todayStart.toISOString();
 
     setInitialCashFund(amount);
     setIsCashFundInitialized(true);
@@ -828,31 +1109,61 @@ export const StoreProvider = ({ children }) => {
   }, [cashReports, currentUser, activeStoreId]);
 
   const closeCashSession = useCallback((finalBalance, sessionStats = {}) => {
+    const reportDate = sessionStats.date || new Date().toISOString();
     const report = {
       id: sessionStats.id || Date.now(),
-      date: sessionStats.date || new Date().toISOString(),
+      date: reportDate,
+      createdAt: sessionStats.createdAt || new Date().toISOString(),
       cashier: currentUser?.name || 'Inconnu',
       storeId: activeStoreId,
       ...sessionStats,
       finalBalance
     };
 
+    const hasNewerClosure = cashReports.some(r =>
+      r.cashier === (currentUser?.name || 'Inconnu') &&
+      String(r.storeId) === String(activeStoreId) &&
+      new Date(r.date).getTime() > new Date(reportDate).getTime()
+    );
+
     setCashReports(prev => {
-      const next = [report, ...prev];
+      const next = prev.some(r => String(r.id) === String(report.id))
+        ? prev.map(r => String(r.id) === String(report.id) ? { ...r, ...report } : r)
+        : [report, ...prev];
       localStorage.setItem('cashReports', JSON.stringify(next));
       return next;
     });
 
-    setLastClosingBalance(finalBalance);
-    setIsCashFundInitialized(false);
-    setCashInitializationDate(null);
-    if (currentUser) {
-      const keyPrefix = `cashFund_${activeStoreId}_${currentUser.id}_`;
-      localStorage.setItem(keyPrefix + 'lastClosingBalance', finalBalance);
-      localStorage.setItem(keyPrefix + 'isCashFundInitialized', 'false');
-      localStorage.removeItem(keyPrefix + 'cashInitializationDate');
+    if (!hasNewerClosure) {
+      if (sessionStats.isBackdated) {
+        // Clôture en différé d'une journée précédente :
+        // On reporte automatiquement le solde final comme fond initial de la session suivante
+        // (qui commence juste après la fin de la journée clôturée) sans bloquer la journée en cours.
+        const nextInitDate = new Date(new Date(reportDate).getTime() + 1000).toISOString();
+        setLastClosingBalance(finalBalance);
+        setInitialCashFund(finalBalance);
+        setIsCashFundInitialized(true);
+        setCashInitializationDate(nextInitDate);
+        if (currentUser) {
+          const keyPrefix = `cashFund_${activeStoreId}_${currentUser.id}_`;
+          localStorage.setItem(keyPrefix + 'lastClosingBalance', finalBalance);
+          localStorage.setItem(keyPrefix + 'initialCashFund', finalBalance);
+          localStorage.setItem(keyPrefix + 'isCashFundInitialized', 'true');
+          localStorage.setItem(keyPrefix + 'cashInitializationDate', nextInitDate);
+        }
+      } else {
+        setLastClosingBalance(finalBalance);
+        setIsCashFundInitialized(false);
+        setCashInitializationDate(null);
+        if (currentUser) {
+          const keyPrefix = `cashFund_${activeStoreId}_${currentUser.id}_`;
+          localStorage.setItem(keyPrefix + 'lastClosingBalance', finalBalance);
+          localStorage.setItem(keyPrefix + 'isCashFundInitialized', 'false');
+          localStorage.removeItem(keyPrefix + 'cashInitializationDate');
+        }
+      }
     }
-  }, [currentUser, activeStoreId]);
+  }, [currentUser, activeStoreId, cashReports]);
 
   const addExpense = useCallback((expense) => {
     // If called with server-returned expense (has id from DB), use it directly
@@ -863,13 +1174,20 @@ export const StoreProvider = ({ children }) => {
       ...expense,
       id: expense._id || expense.id || Date.now(),
     };
-    setExpenses(prev => [normalized, ...prev]);
+    setExpenses(prev =>
+      prev.some(e => String(e.id) === String(normalized.id))
+        ? prev.map(e => String(e.id) === String(normalized.id) ? { ...e, ...normalized } : e)
+        : [normalized, ...prev]
+    );
   }, [currentUser, activeStoreId]);
 
   const addVersement = useCallback((amount) => {
     // amount may be a number (local) or a server-returned versement object
     const isObject = typeof amount === 'object' && amount !== null;
     const normalized = isObject ? {
+      date: new Date().toISOString(),
+      cashier: currentUser?.name || 'Inconnu',
+      storeId: activeStoreId,
       ...amount,
       id: amount._id || amount.id || Date.now(),
     } : {
@@ -879,7 +1197,11 @@ export const StoreProvider = ({ children }) => {
       cashier: currentUser?.name || 'Inconnu',
       storeId: activeStoreId
     };
-    setVersements(prev => [normalized, ...prev]);
+    setVersements(prev =>
+      prev.some(v => String(v.id) === String(normalized.id))
+        ? prev.map(v => String(v.id) === String(normalized.id) ? { ...v, ...normalized } : v)
+        : [normalized, ...prev]
+    );
   }, [currentUser, activeStoreId]);
 
   const removeExpense = useCallback((id) => {
@@ -904,54 +1226,133 @@ export const StoreProvider = ({ children }) => {
     return newCustomer;
   }, []);
 
-  const addCustomerDeposit = useCallback((customerId, amount, method = 'Espèces', reference) => {
+  const addCustomerDeposit = useCallback((customerId, amount, method = 'Espèces', reference, savedTxn = null) => {
     const txn = {
-      id: Date.now(),
+      id: savedTxn?.id || savedTxn?._id || Date.now(),
       customerId,
       type: 'deposit',
-      amount,
-      method,
-      date: new Date().toISOString(),
-      cashier: currentUser?.name || 'Inconnu',
-      storeId: activeStoreId,
-      reference: reference || `DEPOT-${Date.now()}`, // passed from useCustomers, fallback to timestamp
+      amount: Number(amount),
+      method: savedTxn?.method || method,
+      date: savedTxn?.date || new Date().toISOString(),
+      cashier: savedTxn?.cashier || currentUser?.name || 'Inconnu',
+      storeId: savedTxn?.storeId || activeStoreId,
+      reference: savedTxn?.reference || reference || `DEPOT-${Date.now()}`,
+      status: savedTxn?.status || 'validated',
     };
-    // Match by either MongoDB string _id or local numeric id
     setCustomers(prev => prev.map(c =>
-      (c._id === customerId || c.id === customerId) ? { ...c, balance: c.balance + amount } : c
+      (String(c._id) === String(customerId) || String(c.id) === String(customerId))
+        ? { ...c, balance: (Number(c.balance) || 0) + Number(amount) }
+        : c
     ));
-    setCustomerTransactions(prev => [txn, ...prev]);
+    setCustomerTransactions(prev =>
+      prev.some(x => String(x.id) === String(txn.id))
+        ? prev.map(x => String(x.id) === String(txn.id) ? { ...x, ...txn } : x)
+        : [txn, ...prev]
+    );
     return txn;
   }, [currentUser, activeStoreId]);
 
-  const refundCustomer = useCallback((customerId, amount) => {
-    const customer = customers.find(c => c._id === customerId || c.id === customerId);
+  // Calcul unifié de l'état des dépôts clients (solde disponible + statut FIFO de chaque dépôt)
+  const customerDepositLedger = useMemo(
+    () => computeCustomerDepositLedger(customers, customerTransactions, allSales),
+    [customers, customerTransactions, allSales]
+  );
+
+  // Réconciliation automatique en arrière-plan vers Supabase si un solde en base était désynchronisé
+  const reconciledBalancesRef = React.useRef('');
+  React.useEffect(() => {
+    const mismatched = customerDepositLedger.enrichedCustomers.filter(
+      c => c.id && !String(c.id).startsWith('local-') && Math.abs((Number(c.rawBalance) || 0) - (Number(c.balance) || 0)) > 0.01
+    );
+    if (mismatched.length === 0) return;
+    const signature = mismatched.map(c => `${c.id}:${c.balance}`).join('|');
+    if (reconciledBalancesRef.current === signature) return;
+    reconciledBalancesRef.current = signature;
+
+    hasSupabaseSession().then(live => {
+      if (!live) return;
+      reconcileCustomerBalancesInDb(
+        mismatched.map(c => ({ id: c.id, balance: c.balance, totalSpent: c.totalSpent }))
+      ).catch(err => console.warn('Réconciliation soldes clients différée :', err?.message));
+    });
+  }, [customerDepositLedger.enrichedCustomers]);
+
+  // Prochain numéro séquentiel global de remboursement (partagé entre toutes les caisses)
+  const nextRefundNumber = useMemo(
+    () => getNextSequentialRefundNumber(customerTransactions),
+    [customerTransactions]
+  );
+
+  const refundCustomer = useCallback((customerId, amount, savedTxn = null) => {
+    const customer = customerDepositLedger.enrichedCustomers.find(c => String(c._id) === String(customerId) || String(c.id) === String(customerId));
     if (!customer || customer.balance < amount) return null;
     const txn = {
-      id: Date.now(),
+      id: savedTxn?.id || savedTxn?._id || Date.now(),
       customerId,
       type: 'refund',
-      amount: -amount,
-      method: 'Espèces',
-      date: new Date().toISOString(),
-      cashier: currentUser?.name || 'Inconnu',
-      storeId: activeStoreId,
-      reference: `RMB-${Math.floor(1000 + Math.random() * 9000)}`,
+      amount: -Number(amount),
+      method: savedTxn?.method || 'Espèces',
+      date: savedTxn?.date || new Date().toISOString(),
+      cashier: savedTxn?.cashier || currentUser?.name || 'Inconnu',
+      storeId: savedTxn?.storeId || activeStoreId,
+      reference: savedTxn?.reference || nextRefundNumber,
     };
     setCustomers(prev => prev.map(c =>
-      (c._id === customerId || c.id === customerId) ? { ...c, balance: c.balance - amount } : c
+      (String(c._id) === String(customerId) || String(c.id) === String(customerId))
+        ? { ...c, balance: Math.max(0, (Number(customer.balance) || 0) - Number(amount)) }
+        : c
     ));
-    setCustomerTransactions(prev => [txn, ...prev]);
+    setCustomerTransactions(prev =>
+      prev.some(x => String(x.id) === String(txn.id))
+        ? prev.map(x => String(x.id) === String(txn.id) ? { ...x, ...txn } : x)
+        : [txn, ...prev]
+    );
     return txn;
-  }, [customers, currentUser, activeStoreId]);
+  }, [customerDepositLedger.enrichedCustomers, currentUser, activeStoreId, nextRefundNumber]);
 
-  // Calcul du solde de caisse actuel (Fond Initial + Ventes Espèces + Paiements Recouvrement Espèces - Remboursements - Dépenses - Versements)
+  const cancelCustomerDeposit = useCallback(async (txnId, options = {}) => {
+    const targetTxn = customerDepositLedger.enrichedTransactions.find(t => String(t.id) === String(txnId) || String(t._id) === String(txnId));
+    if (!targetTxn || targetTxn.type !== 'deposit' || isDepositCancelled(targetTxn)) {
+      return;
+    }
+
+    const customer = customerDepositLedger.enrichedCustomers.find(c => String(c.id) === String(targetTxn.customerId) || String(c._id) === String(targetTxn.customerId));
+    const depositAmount = Math.abs(Number(targetTxn.amount) || 0);
+    if (customer && (Number(customer.balance) || 0) < depositAmount) {
+      throw new Error(
+        `Impossible d'annuler ce dépôt : une partie du montant a déjà été utilisée par le client (solde disponible : ${formatPrice(customer.balance)}).`
+      );
+    }
+
+    const cancellingUser = options.cancelledBy || currentUser?.name || 'Utilisateur';
+    const nowIso = new Date().toISOString();
+
+    // Persister d'abord en base (sans jamais supprimer la facture de dépôt)
+    await apiCancelCustomerDeposit(targetTxn.id || txnId, { cancelledBy: cancellingUser });
+
+    // Mettre à jour l'état local (statut annulé, la ligne reste archivée)
+    setCustomerTransactions(prev => prev.map(t =>
+      (String(t.id) === String(txnId) || String(t._id) === String(txnId))
+        ? { ...t, status: 'cancelled', cancelledAt: nowIso, cancelledBy: cancellingUser }
+        : t
+    ));
+
+    // Déduire le montant du solde du client
+    setCustomers(prev => prev.map(c =>
+      (String(c.id) === String(targetTxn.customerId) || String(c._id) === String(targetTxn.customerId))
+        ? { ...c, balance: Math.max(0, (Number(c.balance) || 0) - depositAmount) }
+        : c
+    ));
+  }, [customerTransactions, customers, currentUser]);
+
+  // Calcul du solde de caisse actuel (Fond Initial + Ventes Espèces + Factures Dépôt + Recouvrements Espèces - Remboursements - Dépenses - Versements)
   const currentCashBalance = useMemo(() => {
     if (!isCashFundInitialized || !cashInitializationDate) return 0;
     const initDate = new Date(cashInitializationDate);
 
     const cashierSales = allSales.filter(s =>
       s.cashier === currentUser?.name &&
+      s.status !== 'cancelled' &&
       (s.paymentMethod === 'Espèces' || s.paymentMethod === 'Mixte') &&
       new Date(s.date) >= initDate
     );
@@ -963,11 +1364,12 @@ export const StoreProvider = ({ children }) => {
       v.cashier === currentUser?.name &&
       new Date(v.date) >= initDate
     );
-    // Dépôts clients en espèces
+    // Factures dépôt clients actives en espèces (hors avoirs d'échange sans entrée d'argent)
     const cashDeposits = customerTransactions.filter(t =>
       t.cashier === currentUser?.name &&
       t.type === 'deposit' &&
-      t.method === 'Espèces' &&
+      !isDepositCancelled(t) &&
+      !isExchangeCreditDeposit(t) &&
       new Date(t.date) >= initDate
     );
     // Paiements de factures impayées (recouvrements) en espèces
@@ -1097,26 +1499,32 @@ export const StoreProvider = ({ children }) => {
       paymentHistory,
     };
 
-    // Deduct from customer balance if account was used
-    if (accountPayment > 0 && customerInfo.id) {
-      const usedAmount = Math.min(accountPayment, finalTotal);
-      const txn = {
-        id: Date.now(),
-        customerId: customerInfo.id,
-        type: 'purchase',
-        amount: -usedAmount,
-        method: 'Compte Client',
-        date: sale.date,
-        cashier: currentUser?.name || 'Inconnu',
-        storeId: activeStoreId,
-        reference: invoiceNumber,
-      };
+    // Deduct from customer balance if account was used (or update totalSpent for identified customer)
+    if (customerInfo.id) {
+      const usedAmount = accountPayment > 0 ? Math.min(accountPayment, finalTotal) : 0;
+      if (usedAmount > 0) {
+        const txn = {
+          id: `local-dep-${Date.now()}`,
+          customerId: customerInfo.id,
+          type: 'sale',
+          amount: -usedAmount,
+          method: 'Compte Client',
+          date: sale.date,
+          cashier: currentUser?.name || 'Inconnu',
+          storeId: activeStoreId,
+          reference: invoiceNumber,
+        };
+        setCustomerTransactions(prev => [txn, ...prev]);
+      }
       setCustomers(prev => prev.map(c =>
-        c.id === customerInfo.id
-          ? { ...c, balance: Math.max(0, c.balance - usedAmount), totalSpent: c.totalSpent + finalTotal }
+        String(c.id) === String(customerInfo.id)
+          ? {
+              ...c,
+              balance: Math.max(0, (Number(c.balance) || 0) - usedAmount),
+              totalSpent: (Number(c.totalSpent) || 0) + finalTotal,
+            }
           : c
       ));
-      setCustomerTransactions(prev => [txn, ...prev]);
     }
 
     setAllProducts(prev => prev.map(p => {
@@ -1131,8 +1539,8 @@ export const StoreProvider = ({ children }) => {
     return sale;
   }, [currentUser, allSales.length, activeStoreId, invoiceCounters, users]);
 
-  const totalRevenue = sales.filter(s => s.status !== 'cancelled').reduce((sum, s) => sum + s.total, 0);
-  const todaySales = sales.filter(s => s.status !== 'cancelled' && new Date(s.date).toDateString() === new Date().toDateString());
+  const totalRevenue = sales.filter(s => s.status !== 'cancelled' && s.paymentMethod !== 'Reprise Antérieure').reduce((sum, s) => sum + s.total, 0);
+  const todaySales = sales.filter(s => s.status !== 'cancelled' && s.paymentMethod !== 'Reprise Antérieure' && new Date(s.date).toDateString() === new Date().toDateString());
   const todayRevenue = todaySales.reduce((sum, s) => sum + s.total, 0);
   const lowStockProducts = products.filter(p => p.stock <= p.minStock);
   const totalStockValue = products.reduce((sum, p) => sum + p.cost * p.stock, 0);
@@ -1198,27 +1606,32 @@ export const StoreProvider = ({ children }) => {
     
     setAllSales(prev => {
       return prev.map(sale => {
-        if (sale.id !== saleId) return sale;
+        if (String(sale.id) !== String(saleId)) return sale;
 
         // Marquer les articles de ce magasin comme livrés
         const updatedItems = sale.items.map(item => {
-          if (item.storeId === storeId) {
+          const itemStoreId = item.storeId || sale.storeId;
+          if (!storeId || String(itemStoreId) === String(storeId)) {
             // Déduire du stock physique si ce n'était pas déjà fait et si c'est pas un article hors-stock
             if (!item.isDelivered && !item.isNonInventory) {
-              stockDeductions[item.productId] = (stockDeductions[item.productId] || 0) + item.quantity;
+              const remaining = Math.max(0, (Number(item.quantity) || 0) - (Number(item.quantityDelivered) || 0));
+              if (remaining > 0) {
+                stockDeductions[item.productId] = (stockDeductions[item.productId] || 0) + remaining;
+              }
             }
-            return { ...item, isDelivered: true };
+            return { ...item, isDelivered: true, quantityDelivered: item.quantity };
           }
           return item;
         });
 
         // Vérifier si tous les articles de la facture (tous magasins confondus) sont livrés
-        const allDelivered = updatedItems.every(i => i.isDelivered);
+        const allDelivered = updatedItems.every(i => i.isDelivered || (i.quantityDelivered ?? 0) >= i.quantity);
+        const anyDelivered = updatedItems.some(i => i.isDelivered || (i.quantityDelivered ?? 0) > 0);
 
         return {
           ...sale,
           items: updatedItems,
-          deliveryStatus: allDelivered ? 'delivered' : 'partially_delivered'
+          deliveryStatus: allDelivered ? 'delivered' : anyDelivered ? 'partially_delivered' : 'pending'
         };
       });
     });
@@ -1238,18 +1651,25 @@ export const StoreProvider = ({ children }) => {
     let stockUpdates = {};
     
     setAllSales(prev => prev.map(sale => {
-      if (sale.id !== saleId) return sale;
+      if (String(sale.id) !== String(saleId)) return sale;
 
-      const updatedItems = sale.items.map(item => {
+      const updatedItems = (sale.items || []).map(item => {
+        // Si un storeId est explicitement fourni et que l'article a un storeId différent, ne pas toucher
         if (storeId && item.storeId && String(item.storeId) !== String(storeId)) return item;
-        const delivery = deliveries.find(d => String(d.productId) === String(item.productId || item.id));
-        if (!delivery || delivery.qtyNow <= 0) return item;
 
-        const alreadyDelivered = item.quantityDelivered ?? 0;
-        const newDelivered = alreadyDelivered + delivery.qtyNow;
+        const delivery = deliveries.find(d =>
+          (d.itemId && item.id && String(d.itemId) === String(item.id)) ||
+          (!d.itemId && String(d.productId) === String(item.productId || item.id))
+        );
+        if (!delivery || Number(delivery.qtyNow) <= 0) return item;
+
+        const alreadyDelivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
+        const qtyToDeliver = Number(delivery.qtyNow);
+        const newDelivered = Math.min(item.quantity, alreadyDelivered + qtyToDeliver);
         const isNowDelivered = newDelivered >= item.quantity;
 
-        stockUpdates[item.productId || item.id] = delivery.qtyNow;
+        const pId = item.productId || item.id;
+        stockUpdates[pId] = (stockUpdates[pId] || 0) + qtyToDeliver;
 
         return { ...item, quantityDelivered: newDelivered, isDelivered: isNowDelivered };
       });
@@ -1301,12 +1721,36 @@ export const StoreProvider = ({ children }) => {
         }
         return p;
       }));
+
+      // Si un dépôt client avait été utilisé sur cette facture, recréditer le solde localement
+      const depositUsed = getSaleDepositUsed(saleToCancel);
+      if (saleToCancel.customerId || depositUsed > 0) {
+        if (saleToCancel.invoiceNumber) {
+          setCustomerTransactions(prev =>
+            prev.filter(
+              t => !((t.type === 'sale' || t.type === 'purchase') && String(t.reference) === String(saleToCancel.invoiceNumber))
+            )
+          );
+        }
+        if (saleToCancel.customerId) {
+          setCustomers(prev => prev.map(c =>
+            String(c.id) === String(saleToCancel.customerId)
+              ? {
+                  ...c,
+                  balance: (Number(c.balance) || 0) + depositUsed,
+                  totalSpent: Math.max(0, (Number(c.totalSpent) || 0) - Number(saleToCancel.total || 0)),
+                }
+              : c
+          ));
+        }
+      }
     }
   }, []);
 
   const recordInvoicePayment = useCallback((saleId, amount, method) => {
     let newTxn = null;
     let invoicePaymentTxn = null;
+    let depositUsageTarget = null;
 
     setAllSales(prev => prev.map(sale => {
       if (sale.id !== saleId || (sale.amountDue || 0) <= 0) return sale;
@@ -1325,37 +1769,61 @@ export const StoreProvider = ({ children }) => {
         reference: `PMT-${sale.invoiceNumber}-${(sale.paymentHistory?.length || 0) + 1}`
       };
 
-      // Create an invoice_payment transaction for the cash ledger
-      // This will appear in the financial report as a recovery
-      invoicePaymentTxn = {
-        id: Date.now() + 1,
-        date: new Date().toISOString(),
-        type: 'invoice_payment',
-        amount: actualAmount,
-        method: method || 'Espèces',
-        cashier: currentUser?.name || 'Inconnu',
-        storeId: sale.storeId,
-        reference: `REGLEMENT-${sale.invoiceNumber}`,
-        // Extra info for the report
-        invoiceNumber: sale.invoiceNumber,
-        invoiceDate: sale.date,
-        customerName: sale.customerName || 'Passager',
-      };
+      if (method === 'Compte Client' && sale.customerId) {
+        depositUsageTarget = { customerId: sale.customerId, amount: actualAmount };
+        invoicePaymentTxn = {
+          id: `local-dep-${Date.now() + 1}`,
+          date: new Date().toISOString(),
+          customerId: sale.customerId,
+          type: 'sale',
+          amount: -Math.abs(actualAmount),
+          method: 'Compte Client',
+          cashier: currentUser?.name || 'Inconnu',
+          storeId: sale.storeId,
+          reference: sale.invoiceNumber || `REG-${sale.id}`,
+        };
+      } else {
+        // Create an invoice_payment transaction for the cash ledger
+        // This will appear in the financial report as a recovery
+        invoicePaymentTxn = {
+          id: Date.now() + 1,
+          date: new Date().toISOString(),
+          type: 'invoice_payment',
+          amount: actualAmount,
+          method: method || 'Espèces',
+          cashier: currentUser?.name || 'Inconnu',
+          storeId: sale.storeId,
+          reference: `REGLEMENT-${sale.invoiceNumber}`,
+          // Extra info for the report
+          invoiceNumber: sale.invoiceNumber,
+          invoiceDate: sale.date,
+          customerName: sale.customerName || 'Passager',
+        };
+      }
 
       const newHistory = [...(sale.paymentHistory || []), newTxn];
+      const newPayments = [...(sale.payments || []), newTxn];
 
       return {
         ...sale,
         amountPaid: newAmountPaid,
         amountDue: newAmountDue,
         paymentStatus: newPaymentStatus,
-        paymentHistory: newHistory
+        paymentHistory: newHistory,
+        payments: newPayments,
       };
     }));
 
-    // Add the invoice payment transaction to the cash ledger
+    // Add the transaction to the ledger
     if (invoicePaymentTxn) {
       setCustomerTransactions(prev => [invoicePaymentTxn, ...prev]);
+    }
+    if (depositUsageTarget) {
+      setCustomers(prev => prev.map(c =>
+        String(c.id) === String(depositUsageTarget.customerId)
+          ? { ...c, balance: Math.max(0, (Number(c.balance) || 0) - depositUsageTarget.amount) }
+          : c
+      ));
     }
 
     return newTxn;
@@ -1367,35 +1835,43 @@ export const StoreProvider = ({ children }) => {
     ));
   }, []);
 
-  const processReturn = useCallback((originalSale, itemsToReturn) => {
+  const processReturn = useCallback((originalSale, itemsToReturn, options = {}) => {
     if (!itemsToReturn || itemsToReturn.length === 0) return null;
 
-    const returnTotal = itemsToReturn.reduce((s, i) => s + i.price * i.quantity, 0);
+    const mode = options.mode || 'exchange_credit';
+    const returnTotal = itemsToReturn.reduce((s, i) => s + Number(i.price || 0) * Math.abs(Number(i.quantity || 0)), 0);
+    const suffix = String(Date.now()).slice(-4);
 
     const returnEntry = {
-      id: allSales.length + 1,
+      id: `ret-${Date.now()}`,
       type: 'return',
       originalInvoiceNumber: originalSale.invoiceNumber,
       date: new Date().toISOString(),
-      items: itemsToReturn.map(i => ({ ...i, quantity: -i.quantity })), // Quantités négatives pour le journal
+      items: itemsToReturn.map(i => ({ ...i, quantity: -Math.abs(Number(i.quantity || 0)) })),
       itemsTotal: -returnTotal,
-      total: -returnTotal, // Montant négatif pour la caisse
-      paymentMethod: originalSale.paymentMethod || 'Espèces',
+      total: -returnTotal,
+      paymentMethod: mode === 'exchange_credit' ? 'Avoir Échange' : 'Remboursement Espèces',
       cashier: currentUser?.name || 'Inconnu',
-      invoiceNumber: `RET-${originalSale.invoiceNumber}`,
-      customerName: originalSale.customerName,
+      invoiceNumber: `RET-${originalSale.invoiceNumber}-${suffix}`,
+      customerName: options.customerName || originalSale.customerName,
       storeId: activeStoreId,
       status: 'completed',
     };
 
-    // Restaurer les stocks (Théorique + Physique car le client a ramené la marchandise)
+    // Restaurer les stocks (Théorique toujours ; Physique uniquement pour la part déjà sortie)
+    const returnedMap = getSaleReturnedQuantitiesMap(originalSale, allSales);
     setAllProducts(prev => prev.map(p => {
-      const returnedItem = itemsToReturn.find(i => i.productId === p.id);
+      const returnedItem = itemsToReturn.find(i => String(i.productId) === String(p.id));
       if (returnedItem && !p.isNonInventory) {
+        const qty = Math.abs(Number(returnedItem.quantity || 0));
+        const origLine = (originalSale?.items || []).find(li => String(li.productId) === String(p.id)) || returnedItem;
+        const metrics = getItemDeliveryMetrics(origLine, originalSale, returnedMap);
+        const fromUndelivered = Math.min(qty, metrics.undeliveredReturnable);
+        const fromDelivered = Math.max(0, qty - fromUndelivered);
         return {
           ...p,
-          stock: p.stock + returnedItem.quantity,
-          physicalStock: p.physicalStock + returnedItem.quantity
+          stock: Number(p.stock || 0) + qty,
+          physicalStock: Number(p.physicalStock ?? p.stock ?? 0) + fromDelivered,
         };
       }
       return p;
@@ -1403,16 +1879,17 @@ export const StoreProvider = ({ children }) => {
 
     setAllSales(prev => [returnEntry, ...prev]);
     return returnEntry;
-  }, [currentUser, allSales.length, activeStoreId]);
+  }, [currentUser, activeStoreId, allSales]);
 
-  const createTransfer = useCallback((toStoreId, items, notes = '') => {
+  const createTransfer = useCallback((toStoreId, items, notes = '', fromStoreIdOverride = null) => {
     if (!items || items.length === 0) return null;
+    const fromId = fromStoreIdOverride || activeStoreId;
 
     const newTransfer = {
-      id: transfers.length + 1,
+      id: `trf-${Date.now()}`,
       reference: `TRF-${String(transfers.length + 1).padStart(4, '0')}`,
       date: new Date().toISOString(),
-      fromStoreId: activeStoreId,
+      fromStoreId: fromId,
       toStoreId,
       status: 'in_transit',
       items,
@@ -1424,12 +1901,12 @@ export const StoreProvider = ({ children }) => {
 
     // Deduct stock immediately from origin store
     setAllProducts(prev => prev.map(p => {
-      const transferItem = items.find(i => i.productId === p.id);
-      if (transferItem && p.storeId === activeStoreId) {
+      const transferItem = items.find(i => String(i.productId) === String(p.id));
+      if (transferItem && String(p.storeId) === String(fromId)) {
         return {
           ...p,
-          stock: Math.max(0, p.stock - transferItem.quantity),
-          physicalStock: Math.max(0, p.physicalStock - transferItem.quantity)
+          stock: Math.max(0, Number(p.stock || 0) - Number(transferItem.quantity || 0)),
+          physicalStock: Math.max(0, Number(p.physicalStock ?? p.stock ?? 0) - Number(transferItem.quantity || 0))
         };
       }
       return p;
@@ -1440,38 +1917,41 @@ export const StoreProvider = ({ children }) => {
   }, [transfers.length, activeStoreId, currentUser]);
 
   const receiveTransfer = useCallback((transferId) => {
-    const transfer = transfers.find(t => t.id === transferId);
+    const transfer = transfers.find(t => String(t.id) === String(transferId));
     if (!transfer || transfer.status !== 'in_transit') return;
 
     setTransfers(prev => prev.map(t =>
-      t.id === transferId
+      String(t.id) === String(transferId)
         ? { ...t, status: 'completed', receivedBy: currentUser?.name || 'Inconnu', receivedDate: new Date().toISOString() }
         : t
     ));
 
-    // Add stock to destination store
+    // Add stock to destination store immutably
     setAllProducts(prev => {
       const newProducts = [...prev];
-      let maxId = Math.max(...newProducts.map(p => p.id), 0);
 
-      transfer.items.forEach(item => {
-        // Find if product exists in destination store by name
-        const existingProduct = newProducts.find(p => p.storeId === transfer.toStoreId && p.name === item.name);
+      transfer.items.forEach((item, idx) => {
+        const targetIdx = newProducts.findIndex(
+          p => String(p.storeId) === String(transfer.toStoreId) &&
+            (p.name || '').trim().toLowerCase() === (item.name || '').trim().toLowerCase()
+        );
 
-        if (existingProduct) {
-          existingProduct.stock += item.quantity;
-          existingProduct.physicalStock += item.quantity;
+        if (targetIdx !== -1) {
+          const existing = newProducts[targetIdx];
+          newProducts[targetIdx] = {
+            ...existing,
+            stock: Number(existing.stock || 0) + Number(item.quantity || 0),
+            physicalStock: Number(existing.physicalStock ?? existing.stock ?? 0) + Number(item.quantity || 0),
+          };
         } else {
-          // Clone the original product to the new store
-          const originalProduct = prev.find(p => p.id === item.productId);
+          const originalProduct = prev.find(p => String(p.id) === String(item.productId));
           if (originalProduct) {
-            maxId++;
             newProducts.push({
               ...originalProduct,
-              id: maxId,
+              id: `trf-prod-${Date.now()}-${idx}`,
               storeId: transfer.toStoreId,
-              stock: item.quantity,
-              physicalStock: item.quantity
+              stock: Number(item.quantity || 0),
+              physicalStock: Number(item.quantity || 0)
             });
           }
         }
@@ -1483,20 +1963,23 @@ export const StoreProvider = ({ children }) => {
   const value = {
     currentUser,
     stores, activeStoreId, activeStore, addStore, switchStore, updateStore, deleteStore,
-    products, allProducts, refreshProducts, refreshSales, addProduct, updateProduct, deleteProduct, bulkUpdateStock, categories, addCategory, replicateStoreProducts,
+    products, allProducts, refreshProducts, refreshSales, refreshCustomers, addProduct, updateProduct, bulkUpdateProductPrices, deleteProduct, bulkUpdateStock, categories, addCategory, renameCategory, removeCategory, replicateStoreProducts,
     cart, addToCart, removeFromCart, updateCartQuantity, clearCart, cartTotal, completeSale,
     sales, totalRevenue, todaySales, todayRevenue, lowStockProducts, totalStockValue,
     users, addUser, updateUser, toggleUserStatus,
     // Cashier multi-store & invoice features
-    allCashierProducts, nextInvoiceNumber, nextDepositNumber, currentCashierCode, staffWithCodes, invoiceCounters,
+    allCashierProducts, nextInvoiceNumber, nextDepositNumber, nextRefundNumber, currentCashierCode, staffWithCodes, invoiceCounters,
     completeInvoiceSale, expenses, addExpense, removeExpense,
     initialCashFund, isCashFundInitialized, initializeCashFund, cashInitializationDate,
     versements, addVersement, removeVersement, currentCashBalance,
     allSales, deliverSale, deliverPartial, cancelSale, processReturn, recordInvoicePayment, unlockDelivery,
     lastClosingBalance, closeCashSession, cashReports,
     transfers, createTransfer, receiveTransfer, refreshTransfers,
-    stockEntries, addStockEntry,
-    customers, customerTransactions, addCustomer, addCustomerDeposit, refundCustomer,
+    stockEntries, addStockEntry, cancelStockEntry,
+    customers: customerDepositLedger.enrichedCustomers,
+    customerTransactions: customerDepositLedger.enrichedTransactions,
+    globalDepositStats: customerDepositLedger.globalDepositStats,
+    addCustomer, addCustomerDeposit, refundCustomer, cancelCustomerDeposit,
     // Nouvelles fonctionnalités Casses & Reconditionnements
     breakages, declareBreakage,
     repackagings, createRepackaging,

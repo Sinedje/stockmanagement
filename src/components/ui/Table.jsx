@@ -7,9 +7,10 @@ export const DEFAULT_PAGE_SIZE = 20;
 /**
  * Tableau unique de l'application (Ant Design).
  *
- * - pagine à 20 lignes dès que la liste est plus longue ;
- * - `columns` accepte la forme courte `{ key, title, render, width, align }` ;
- * - l'état vide passe par `EmptyState`, comme partout ailleurs.
+ * - Paginé à 20 lignes par défaut (avec sélecteur 20, 50, 100, 200) pour un affichage instantané.
+ * - Accepte paginated={false} si un affichage continu sans pagination est explicitement requis.
+ * - `columns` accepte la forme courte `{ key, title, render, width, align }`.
+ * - L'état vide passe par `EmptyState`.
  */
 const Table = ({
   columns = [],
@@ -42,7 +43,14 @@ const Table = ({
       className={className}
       scroll={{ x: 'max-content' }}
       pagination={paginated && data.length > pageSize
-        ? { pageSize, showSizeChanger: false, size: 'small', hideOnSinglePage: true }
+        ? {
+            pageSize,
+            showSizeChanger: true,
+            pageSizeOptions: ['20', '50', '100', '200'],
+            size: 'small',
+            hideOnSinglePage: true,
+            showTotal: (total, range) => `${range[0]}-${range[1]} sur ${total}`,
+          }
         : false}
       onRow={(record, index) => ({
         onClick: () => onRowClick?.(record, index),

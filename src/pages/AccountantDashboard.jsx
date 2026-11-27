@@ -7,10 +7,11 @@ import TransactionsTable from '../components/accountant/TransactionsTable';
 import StockMovementsPanel from '../components/accountant/StockMovementsPanel';
 import ReleaseNotes from '../components/manager/ReleaseNotes';
 import ClosureHistory from '../components/common/ClosureHistory';
+import CustomerList from '../components/cashier/CustomerList';
 import CEODashboardHome from '../components/ceo/DashboardHome';
 import PendingInvoicesPanel from '../components/manager/PendingInvoicesPanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
-import { AlertOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, ExclamationCircleOutlined, FileDoneOutlined, FileTextOutlined, ProfileOutlined, RiseOutlined } from '@ant-design/icons';
+import { AlertOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, ExclamationCircleOutlined, FileDoneOutlined, FileTextOutlined, ProfileOutlined, RiseOutlined, TeamOutlined } from '@ant-design/icons';
 
 // Navigation groupée : chaque section se déplie / replie dans la barre latérale.
 const sidebarItems = [
@@ -39,6 +40,7 @@ const sidebarItems = [
     labelKey: 'nav.group.finance',
     icon: BankOutlined,
     children: [
+      { id: 'customers', label: 'Clients & Dépôts', icon: TeamOutlined },
       { id: 'reports', labelKey: 'nav.reports', icon: ProfileOutlined },
       { id: 'releases', labelKey: 'nav.releases', icon: FileTextOutlined },
     ],
@@ -62,6 +64,7 @@ const AccountantDashboard = () => {
     transactions: t('s.historique_des_transactions'),
     pending_invoices: t('s.suivi_des_factures'),
     movements: t('s.mouvements_de_stock_2'),
+    customers: 'Clients & État des Dépôts',
     reports: t('s.liste_des_bilans_de_caisse'),
     releases: t('s.bons_de_sortie_marchandises'),
   };
@@ -72,16 +75,17 @@ const AccountantDashboard = () => {
     pending_invoices: t('s.suivi_des_factures_impayees_et_non_livrees'),
     price_surveillance: 'Surveiller les factures dont des articles ont été vendus sous le prix minimum',
     movements: 'Entrées fournisseurs et transferts inter-magasins avec prix d\'achat',
+    customers: 'Consultation en temps réel des comptes clients, dépôts disponibles et dépôts utilisés',
     reports: t('s.historique_des_clotures_journalieres_par_cai'),
     releases: t('s.suivi_et_export_des_sorties_marchandises'),
   };
 
   return (
     <DashboardLayout
-      items={sidebarItems.map(g => ({ ...g, label: t(g.labelKey), children: g.children?.map(c => ({ ...c, label: t(c.labelKey) })) }))}
+      items={sidebarItems.map(g => ({ ...g, label: g.labelKey ? t(g.labelKey) : g.label, children: g.children?.map(c => ({ ...c, label: c.labelKey ? t(c.labelKey) : c.label })) }))}
       activeItem={activeTab}
       onItemClick={setActiveTab}
-      title={t(`nav.${activeTab}`)}
+      title={activeTab === 'customers' ? titles.customers : activeTab === 'transactions' ? titles.transactions : t(`nav.${activeTab}`)}
       subtitle={subtitles[activeTab]}
     >
       <div className="animate-fade-in min-h-[600px]">
@@ -91,6 +95,7 @@ const AccountantDashboard = () => {
         {activeTab === 'pending_invoices' && <PendingInvoicesPanel />}
         {activeTab === 'price_surveillance' && <BelowMinPriceSurveillance />}
         {activeTab === 'movements' && <StockMovementsPanel />}
+        {activeTab === 'customers' && <CustomerList />}
         {activeTab === 'reports' && <ClosureHistory />}
         {activeTab === 'releases' && <ReleaseNotes />}
       </div>

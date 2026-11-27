@@ -3,7 +3,7 @@
  * All sales, invoices, expenses, versements and returns API calls.
  */
 import api from './api';
-import { hasSupabaseSession, fetchSales as sbSales, fetchExpenses as sbExpenses, fetchVersements as sbVersements, fetchCashReports as sbCashReports , createExpense as sbCreateExpense, deleteExpense as sbDeleteExpense, createVersement as sbCreateVersement, deleteVersement as sbDeleteVersement, createSale as sbCreateSale, cancelSale as sbCancelSale, recordPayment as sbRecordPayment, deliverPartial as sbDeliverPartial } from './supabaseData';
+import { hasSupabaseSession, fetchSales as sbSales, fetchExpenses as sbExpenses, fetchVersements as sbVersements, fetchCashReports as sbCashReports, createCashReport as sbCreateCashReport, createExpense as sbCreateExpense, deleteExpense as sbDeleteExpense, createVersement as sbCreateVersement, deleteVersement as sbDeleteVersement, createSale as sbCreateSale, cancelSale as sbCancelSale, recordPayment as sbRecordPayment, deliverPartial as sbDeliverPartial, processReturn as sbProcessReturn } from './supabaseData';
 
 const simulateDelay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,13 +57,15 @@ export const recordPayment = async (saleId, amount, method) => {
   return { saleId, amount, method };
 };
 
-export const processReturn = async (originalSaleId, itemsToReturn) => {
+export const processReturn = async (originalSale, itemsToReturn, options = {}) => {
+  if (await hasSupabaseSession()) return sbProcessReturn(originalSale, itemsToReturn, options);
+  const originalSaleId = originalSale?.id || originalSale;
   if (import.meta.env.VITE_API_URL) {
-    const response = await api.post(`/sales/${originalSaleId}/return`, { items: itemsToReturn });
+    const response = await api.post(`/sales/${originalSaleId}/return`, { items: itemsToReturn, ...options });
     return response.data;
   }
   await simulateDelay();
-  return { originalSaleId, itemsToReturn };
+  return { originalSaleId, itemsToReturn, ...options };
 };
 
 export const deliverSale = async (saleId, storeId) => {
@@ -177,6 +179,7 @@ export const initCashFund = async (payload) => {
 };
 
 export const closeCashSession = async (payload) => {
+  if (await hasSupabaseSession()) return sbCreateCashReport(payload);
   if (import.meta.env.VITE_API_URL) {
     const response = await api.post('/cash/close', payload);
     return response.data;

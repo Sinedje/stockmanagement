@@ -5,6 +5,7 @@ import React, { useState, useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import { useSales, useStores } from '../../hooks';
 import { useAuth } from '../../context/AuthContext';
+import { getSaleReturnedQuantitiesMap, getItemDeliveryMetrics } from '../../utils/businessRules';
 import { CarOutlined, CheckCircleOutlined, ClockCircleOutlined, ExclamationCircleOutlined, HistoryOutlined, InboxOutlined, SearchOutlined, ShopOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Tag, InputNumber, message } from 'antd';
 
@@ -32,17 +33,38 @@ const DeliveriesPanel = () => {
     return String(itemStore) === String(currentUser?.storeId);
   };
 
-  // Sales that have at least one item from this storekeeper's store
+  // Sales that have at least one item from this storekeeper's store (ajustées des retours/échanges avant livraison)
   const myStoreSales = useMemo(() => {
-    return allSales.filter(s =>
-      s.status !== 'cancelled' && s.items.some(i => isMyStoreItem(i, s))
-    );
+    return (allSales || [])
+      .filter(s => s.status !== 'cancelled' && s.type !== 'return' && (s.items || []).some(i => isMyStoreItem(i, s)))
+      .map(s => {
+        const retMap = getSaleReturnedQuantitiesMap(s, allSales);
+        if (retMap.size === 0) return s;
+        const adjustedItems = (s.items || []).map(it => {
+          const m = getItemDeliveryMetrics(it, s, retMap);
+          return {
+            ...it,
+            origOrderedQuantity: m.orderedQty,
+            returnedQty: m.returnedQty,
+            quantity: m.netTargetQty,
+            quantityDelivered: m.deliveredQty,
+            isDelivered: m.isDone,
+          };
+        });
+        return { ...s, items: adjustedItems };
+      })
+      .filter(s => (s.items || []).some(i => isMyStoreItem(i, s) && (i.quantity > 0 || (i.quantityDelivered ?? 0) > 0)));
   }, [allSales, currentUser]);
 
   const pendingDeliveries = myStoreSales.filter(s =>
     s.items.some(i => isMyStoreItem(i, s) && !i.isDelivered && ((i.quantityDelivered ?? 0) < i.quantity))
   );
-  const partialSales = myStoreSales.filter(s => s.deliveryStatus === 'partially_delivered');
+  const partialSales = myStoreSales.filter(s => {
+    const myItems = s.items.filter(i => isMyStoreItem(i, s));
+    const allDone = myItems.length > 0 && myItems.every(i => i.isDelivered || (i.quantityDelivered ?? 0) >= i.quantity);
+    const anyDone = myItems.some(i => (i.quantityDelivered ?? 0) > 0 || i.isDelivered);
+    return !allDone && (anyDone || s.deliveryStatus === 'partially_delivered');
+  });
   const deliveredHistory = myStoreSales.filter(s => {
     const myItems = s.items.filter(i => isMyStoreItem(i, s));
     return myItems.length > 0 && myItems.every(i => i.isDelivered || (i.quantityDelivered ?? 0) >= i.quantity);
@@ -61,7 +83,8 @@ const DeliveriesPanel = () => {
       .filter(i => isMyStoreItem(i, sale) && !i.isDelivered && ((i.quantityDelivered ?? 0) < i.quantity))
       .forEach(item => {
         const alreadyDelivered = item.quantityDelivered ?? 0;
-        initQtys[item.productId || item.id] = item.quantity - alreadyDelivered;
+        const key = item.id || item.productId;
+        initQtys[key] = item.quantity - alreadyDelivered;
       });
     setDeliveryQtys(initQtys);
     setModalOpen(true);
@@ -75,9 +98,14 @@ const DeliveriesPanel = () => {
 
   const handleSubmitDelivery = async () => {
     if (!selectedSale) return;
-    const deliveries = Object.entries(deliveryQtys)
-      .filter(([, qty]) => qty > 0)
-      .map(([productId, qtyNow]) => ({ productId, qtyNow }));
+    const deliveries = selectedSale.items
+      .filter(i => isMyStoreItem(i, selectedSale) && !i.isDelivered && ((i.quantityDelivered ?? 0) < i.quantity))
+      .map(item => {
+        const key = item.id || item.productId;
+        const qtyNow = Number(deliveryQtys[key]) || 0;
+        return { itemId: item.id, productId: item.productId || item.id, qtyNow };
+      })
+      .filter(d => d.qtyNow > 0);
 
     if (deliveries.length === 0) {
       message.warning('Veuillez saisir au moins une quantité supérieure à 0.');
@@ -352,15 +380,16 @@ const DeliveriesPanel = () => {
 
             <div className="space-y-3">
               {selectedSale.items
-                .filter(i => i.storeId === currentUser?.storeId && !i.isDelivered)
+                .filter(i => isMyStoreItem(i, selectedSale) && !i.isDelivered && ((i.quantityDelivered ?? 0) < i.quantity))
                 .map((item) => {
                   const alreadyDelivered = item.quantityDelivered ?? 0;
                   const remaining = item.quantity - alreadyDelivered;
-                  const currentVal = deliveryQtys[item.productId] ?? remaining;
+                  const itemKey = item.id || item.productId;
+                  const currentVal = deliveryQtys[itemKey] ?? remaining;
 
                   return (
                     <div
-                      key={item.productId}
+                      key={itemKey}
                       className="flex items-center justify-between gap-4 p-3 bg-gray-50 dark:bg-white/5 rounded-xl border border-gray-200 dark:border-white/10"
                     >
                       <div className="flex-1 min-w-0">
@@ -380,7 +409,7 @@ const DeliveriesPanel = () => {
                           min={0}
                           max={remaining}
                           value={currentVal}
-                          onChange={(val) => setDeliveryQtys(prev => ({ ...prev, [item.productId]: val ?? 0 }))}
+                          onChange={(val) => setDeliveryQtys(prev => ({ ...prev, [itemKey]: val ?? 0 }))}
                           className="w-28"
                           size="large"
                         />

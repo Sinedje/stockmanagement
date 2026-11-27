@@ -190,8 +190,8 @@ export const parseProductsExcel = async (file) => {
       category,
       price,
       cost,
-      minPrice: minPrice || price,
       stock,
+      physicalStock: stock,
       minStock,
       image,
       supplier,
@@ -199,5 +199,29 @@ export const parseProductsExcel = async (file) => {
     });
   });
 
-  return products;
+  // Dé-duplication des articles du fichier Excel par (nom + storeId)
+  // L'index unique en base est { name, storeId } — un doublon dans le même lot
+  // d'upsert provoquerait l'erreur "ON CONFLICT DO UPDATE command cannot affect row a second time".
+  const uniqueMap = new Map();
+  for (const p of products) {
+    const key = `${p.name.trim().toLowerCase()}__${p.storeId ?? ''}`;
+    if (uniqueMap.has(key)) {
+      const prev = uniqueMap.get(key);
+      // Cumuler le stock si la même référence apparaît sur plusieurs lignes
+      uniqueMap.set(key, {
+        ...prev,
+        ...p,
+        name: p.name.trim(),
+        stock: (prev.stock || 0) + (p.stock || 0),
+        physicalStock: (prev.physicalStock || 0) + (p.physicalStock || 0),
+      });
+    } else {
+      uniqueMap.set(key, {
+        ...p,
+        name: p.name.trim()
+      });
+    }
+  }
+
+  return Array.from(uniqueMap.values());
 };

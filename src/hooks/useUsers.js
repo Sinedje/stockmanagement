@@ -51,20 +51,28 @@ const useUsers = () => {
     try {
       const saved = await apiUpdateUser(id, updates);
       storeUpdateUser(id, saved || updates);
+      return saved || updates;
     } catch (err) {
       setError(err.message);
+      throw err;
     }
   }, [storeUpdateUser]);
 
   const toggleUserStatus = useCallback(async (id) => {
     setError(null);
     try {
-      await apiToggleUserStatus(id);
-      storeToggleUserStatus(id);
+      const saved = await apiToggleUserStatus(id);
+      if (saved && saved.isActive !== undefined) {
+        storeUpdateUser(id, { isActive: saved.isActive });
+      } else {
+        storeToggleUserStatus(id);
+      }
+      return saved;
     } catch (err) {
       setError(err.message);
+      throw err;
     }
-  }, [storeToggleUserStatus]);
+  }, [storeToggleUserStatus, storeUpdateUser]);
 
   return {
     users,

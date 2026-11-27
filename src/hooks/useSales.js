@@ -66,6 +66,7 @@ const useSales = () => {
     invoiceCounters,
     refreshProducts,
     refreshSales,
+    refreshCustomers,
     currentUser,
     activeStoreId,
   } = useStore();
@@ -163,15 +164,32 @@ const useSales = () => {
     }
   }, [storeRecordInvoicePayment]);
 
-  const processReturn = useCallback(async (originalSale, itemsToReturn) => {
+  const processReturn = useCallback(async (originalSale, itemsToReturn, options = {}) => {
     setError(null);
+    const enrichedOptions = {
+      mode: options.mode || 'exchange_credit',
+      customerName: options.customerName || originalSale?.customerName || '',
+      customerPhone: options.customerPhone || originalSale?.customerPhone || '',
+      cashier: currentUser?.name || originalSale?.cashier || 'Inconnu',
+      storeId: activeStoreId || originalSale?.storeId,
+    };
     try {
-      await apiProcessReturn(originalSale.id, itemsToReturn);
-      return storeProcessReturn(originalSale, itemsToReturn);
+      if (await hasSupabaseSession()) {
+        const res = await apiProcessReturn(originalSale, itemsToReturn, enrichedOptions);
+        await Promise.all([
+          refreshProducts(),
+          refreshSales(),
+          refreshCustomers ? refreshCustomers() : Promise.resolve(),
+        ]);
+        return res;
+      }
+      await apiProcessReturn(originalSale, itemsToReturn, enrichedOptions);
+      return storeProcessReturn(originalSale, itemsToReturn, enrichedOptions);
     } catch (err) {
       setError(err.message);
+      throw err;
     }
-  }, [storeProcessReturn]);
+  }, [storeProcessReturn, currentUser, activeStoreId, refreshProducts, refreshSales, refreshCustomers]);
 
   const deliverSale = useCallback(async (saleId, storeId) => {
     setError(null);
@@ -191,15 +209,18 @@ const useSales = () => {
   const deliverPartial = useCallback(async (saleId, storeId, deliveries) => {
     setError(null);
     try {
+      // 1. Mise à jour optimiste immédiate dans le state local
+      storeDeliverPartial(saleId, storeId, deliveries);
+
       if (await hasSupabaseSession()) {
         await apiDeliverPartial(saleId, storeId, deliveries);
-        await refreshProducts();
-        await refreshSales();
-      } else {
-        storeDeliverPartial(saleId, storeId, deliveries);
+        await Promise.all([refreshProducts(), refreshSales()]);
       }
     } catch (err) {
+      console.error('Erreur deliverPartial:', err);
       setError(err.message);
+      await refreshSales().catch(() => {});
+      throw err;
     }
   }, [storeDeliverPartial, refreshProducts, refreshSales]);
 
@@ -223,25 +244,33 @@ const useSales = () => {
         storeId: activeStoreId,
       };
       const saved = await apiCreateExpense(payload);
-      storeAddExpense(saved || payload);
+      storeAddExpense(saved ? { ...payload, ...saved } : payload);
+      return saved || payload;
     } catch (err) {
       setError(err.message);
+      throw err;
     }
   }, [storeAddExpense, currentUser, activeStoreId]);
 
   // ── Versements ────────────────────────────────────────────────
-  const addVersement = useCallback(async (amount) => {
+  const addVersement = useCallback(async (amountOrObj) => {
     setError(null);
     try {
+      const isObj = typeof amountOrObj === 'object' && amountOrObj !== null;
+      const amount = isObj ? Number(amountOrObj.amount || 0) : Number(amountOrObj || 0);
+      const customDate = isObj ? amountOrObj.date : undefined;
       const payload = {
         amount,
         cashier: currentUser?.name || 'Inconnu',
         storeId: activeStoreId,
+        ...(customDate ? { date: customDate } : {}),
       };
       const saved = await apiCreateVersement(payload);
-      storeAddVersement(saved ? saved : amount);
+      storeAddVersement(saved ? { ...payload, ...saved } : payload);
+      return saved || payload;
     } catch (err) {
       setError(err.message);
+      throw err;
     }
   }, [storeAddVersement, currentUser, activeStoreId]);
 
@@ -280,7 +309,7 @@ const useSales = () => {
     }
   }, [storeInitializeCashFund, currentUser, activeStoreId]);
 
-  const closeCashSession = useCallback(async (finalBalance, sessionStats) => {
+  const closeCashSession = useCallback(async (finalBalance, sessionStats = {}) => {
     setError(null);
     try {
       const saved = await apiCloseCashSession({ 
@@ -289,9 +318,17 @@ const useSales = () => {
         cashier: currentUser?.name || 'Inconnu',
         storeId: activeStoreId,
       });
-      storeCloseCashSession(finalBalance, { ...sessionStats, id: saved?._id || saved?.id, date: saved?.date });
+      storeCloseCashSession(finalBalance, {
+        ...sessionStats,
+        id: saved?._id || saved?.id,
+        date: saved?.date || sessionStats?.date,
+        createdAt: saved?.createdAt || new Date().toISOString(),
+        notes: saved?.notes ?? sessionStats?.notes ?? '',
+      });
+      return saved;
     } catch (err) {
       setError(err.message);
+      throw err;
     }
   }, [storeCloseCashSession, currentUser, activeStoreId]);
 

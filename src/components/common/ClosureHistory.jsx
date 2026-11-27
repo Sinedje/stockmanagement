@@ -2,23 +2,26 @@ import { useT } from '../../i18n/I18nContext';
 import { Table } from '../ui';
 import DateField from './DateField';
 import React, { useMemo, useState } from 'react';
-import PrintHeader from './PrintHeader';
+import { Button } from 'antd';
+import Modal from './Modal';
+import CashReportA4, { printCashReportElement, getReportDeferredTrace } from './CashReportA4';
 import { formatPrice } from '../../context/StoreContext';
-import { useSales } from '../../hooks';
+import { useSales, useSettings } from '../../hooks';
 import { useAuth } from '../../context/AuthContext';
-import { CalendarOutlined, CheckCircleOutlined, FileTextOutlined, HistoryOutlined, MinusCircleOutlined, PrinterOutlined, RiseOutlined, SearchOutlined, UpCircleOutlined, UserOutlined, WalletOutlined } from '@ant-design/icons';
+import { CalendarOutlined, CheckCircleOutlined, ClockCircleOutlined, EyeOutlined, FileTextOutlined, HistoryOutlined, MinusCircleOutlined, PrinterOutlined, RiseOutlined, SearchOutlined, UpCircleOutlined, UserOutlined, WalletOutlined } from '@ant-design/icons';
 import { useStore } from '../../context/StoreContext';
+
+const getDeferredTrace = getReportDeferredTrace;
 
 const ClosureHistory = () => {
   const t = useT();
   const { cashReports = [] } = useSales();
+  const { companySettings } = useSettings();
   const { activeStoreId, stores } = useStore();
   const { currentUser } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-
-  console.log('DEBUG ClosureHistory:', { cashReports, activeStoreId, role: currentUser?.role });
 
   // Filtrage selon le rôle, la recherche, le magasin actif et la plage de dates
   const filteredReports = useMemo(() => {
@@ -33,14 +36,14 @@ const ClosureHistory = () => {
     }
 
     if (startDate) {
-      const start = new Date(startDate);
-      start.setHours(0, 0, 0, 0);
+      const [sy, sm, sd] = startDate.split('-').map(Number);
+      const start = sy ? new Date(sy, sm - 1, sd, 0, 0, 0, 0) : new Date(startDate);
       result = result.filter(r => new Date(r.date) >= start);
     }
     
     if (endDate) {
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
+      const [ey, em, ed] = endDate.split('-').map(Number);
+      const end = ey ? new Date(ey, em - 1, ed, 23, 59, 59, 999) : new Date(endDate);
       result = result.filter(r => new Date(r.date) <= end);
     }
 
@@ -48,23 +51,43 @@ const ClosureHistory = () => {
       const term = searchTerm.toLowerCase();
       result = result.filter(r => 
         r.cashier?.toLowerCase().includes(term) || 
-        r.invoiceRange?.toLowerCase().includes(term)
+        r.invoiceRange?.toLowerCase().includes(term) ||
+        r.notes?.toLowerCase().includes(term)
       );
     }
 
-    return result;
-  }, [cashReports, currentUser, searchTerm]);
+    return result.sort((a, b) => new Date(b.date) - new Date(a.date));
+  }, [cashReports, currentUser, activeStoreId, startDate, endDate, searchTerm]);
 
   const columns = [
     { 
       key: 'date', 
       title: t('s.date_heure'), 
-      render: (val) => (
-        <div className="flex flex-col">
-          <span className="font-bold text-text-heading">{new Date(val).toLocaleDateString('fr-FR')}</span>
-          <span className="text-[0.65rem] text-text-muted font-medium">{new Date(val).toLocaleTimeString('fr-FR')}</span>
-        </div>
-      ),
+      render: (val, row) => {
+        const deferredTrace = getDeferredTrace(row);
+        return (
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-bold text-text-heading">{new Date(val).toLocaleDateString('fr-FR')}</span>
+              {deferredTrace && (
+                <span
+                  title={deferredTrace}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[0.6rem] font-black uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+                >
+                  <ClockCircleOutlined style={{ fontSize: 10 }} /> Différé
+                </span>
+              )}
+            </div>
+            {deferredTrace ? (
+              <span className="text-[0.65rem] text-amber-700 dark:text-amber-400/90 font-semibold max-w-[230px] leading-snug" title={deferredTrace}>
+                {deferredTrace}
+              </span>
+            ) : (
+              <span className="text-[0.65rem] text-text-muted font-medium">{new Date(val).toLocaleTimeString('fr-FR')}</span>
+            )}
+          </div>
+        );
+      },
       sorter: (a, b) => new Date(a.date) - new Date(b.date)
     },
     { 
@@ -98,6 +121,20 @@ const ClosureHistory = () => {
       title: 'Recettes Esp.', 
       render: (val) => <span className="text-[0.8rem] font-semibold text-emerald-500">+{formatPrice(val)}</span> 
     },
+    {
+      key: 'depositsTotal',
+      title: 'Factures Dépôt',
+      render: (_, row) => {
+        const depTotal = (row.invoicesList || [])
+          .filter(i => i.isDeposit)
+          .reduce((s, i) => s + Number(i.amount || 0), 0);
+        return (
+          <span className={`text-[0.8rem] font-semibold ${depTotal > 0 ? 'text-emerald-600' : 'text-text-muted'}`}>
+            +{formatPrice(depTotal)}
+          </span>
+        );
+      }
+    },
     { 
       key: 'totalExpenses', 
       title: t('s.depenses'), 
@@ -125,34 +162,56 @@ const ClosureHistory = () => {
     },
     {
       key: 'actions',
-      title: '',
+      title: 'Aperçu / PDF',
       render: (val, row) => (
-        <button 
-          onClick={() => handlePrint(row)}
-          className="p-2 text-text-muted hover:text-primary hover:bg-primary/10 transition-all rounded-lg"
-          title={t('s.reimprimer_ce_bilan')}
-        >
-          <PrinterOutlined style={{ fontSize: 16 }} />
-        </button>
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setPreviewReport(row);
+            }}
+            className="px-2.5 py-1.5 text-xs font-bold text-primary bg-primary/10 hover:bg-primary hover:text-white transition-all rounded-lg inline-flex items-center gap-1"
+            title="Aperçu format A4"
+          >
+            <EyeOutlined style={{ fontSize: 14 }} />
+            <span className="hidden sm:inline">Aperçu A4</span>
+          </button>
+          <button 
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePrint(row);
+            }}
+            className="p-2 text-text-muted hover:text-primary hover:bg-primary/10 transition-all rounded-lg"
+            title={t('s.reimprimer_ce_bilan')}
+          >
+            <PrinterOutlined style={{ fontSize: 16 }} />
+          </button>
+        </div>
       )
     }
   ];
 
   const [reportToPrint, setReportToPrint] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
+
+  const getStoreNameForReport = (rep) => {
+    if (!rep) return '';
+    return stores.find(s => String(s.id) === String(rep.storeId))?.name || '';
+  };
 
   const handlePrint = (report) => {
     setReportToPrint(report);
-    // On laisse le temps au DOM de se mettre à jour avec la vue d'impression avant de lancer la fenêtre
     setTimeout(() => {
-      window.print();
-      // Optionnel : on efface après impression, bien que le hidden print:block fasse le travail
-      setTimeout(() => setReportToPrint(null), 1000);
-    }, 100);
+      printCashReportElement(
+        'closure-history-a4-print',
+        `Bilan_${report?.cashier || 'Caisse'}_${new Date(report?.date || Date.now()).toLocaleDateString('fr-FR')}`
+      );
+    }, 80);
   };
 
   return (
     <>
-      <div className={`space-y-6 animate-fade-in pb-10 ${reportToPrint ? 'print:hidden' : ''}`}>
+      <div className="space-y-6 animate-fade-in pb-10 print:hidden">
         <div className="glass-panel rounded-xl p-4">
           <div className="flex items-center justify-between mb-5">
             
@@ -177,7 +236,8 @@ const ClosureHistory = () => {
 
           <Table 
             columns={columns} 
-            data={filteredReports} 
+            data={filteredReports}
+            onRowClick={(row) => setPreviewReport(row)}
           />
 
           {filteredReports.length === 0 && (
@@ -191,99 +251,57 @@ const ClosureHistory = () => {
         </div>
       </div>
 
-      {/* Vue d'impression du Bilan Historique */}
+      {/* Modale d'Aperçu Format A4 (1 page) */}
+      {previewReport && (
+        <Modal
+          open={Boolean(previewReport)}
+          onClose={() => setPreviewReport(null)}
+          width={860}
+          title={
+            <div className="flex items-center gap-2">
+              <FileTextOutlined className="text-primary" />
+              <span className="text-text-heading font-bold">
+                Aperçu Bilan de Caisse (Format A4) — {previewReport.cashier} ({new Date(previewReport.date).toLocaleDateString('fr-FR')})
+              </span>
+            </div>
+          }
+          footer={
+            <div className="flex items-center justify-end gap-2 w-full">
+              <Button onClick={() => setPreviewReport(null)}>Fermer</Button>
+              <Button
+                type="primary"
+                icon={<PrinterOutlined />}
+                onClick={() => printCashReportElement('closure-history-a4-preview', `Bilan_${previewReport.cashier}`)}
+              >
+                Imprimer / Enregistrer en PDF (A4)
+              </Button>
+            </div>
+          }
+        >
+          <div className="bg-slate-200/70 dark:bg-black/40 p-3 sm:p-5 rounded-xl max-h-[75vh] overflow-y-auto custom-scrollbar">
+            <div className="bg-white shadow-xl rounded-sm p-5 sm:p-7 mx-auto" style={{ maxWidth: '210mm' }}>
+              <CashReportA4
+                id="closure-history-a4-preview"
+                report={previewReport}
+                companySettings={companySettings}
+                storeName={getStoreNameForReport(previewReport)}
+                title={t('s.bilan_financier_copie')}
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Conteneur caché dédié à l'impression directe 1 page A4 */}
       {reportToPrint && (
-        <div className="hidden print:block text-black p-5">
-          <div className="text-center mb-10">
-            <PrintHeader title={t('s.bilan_financier_copie')} />
-            <div className="flex justify-between items-end mt-6">
-              <div className="text-left">
-                <p className="text-sm font-bold uppercase tracking-widest text-gray-500">{t('s.date_et_heure_de_cloture')}</p>
-                <p className="text-xl font-black">{new Date(reportToPrint.date).toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' })}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-bold uppercase tracking-widest text-gray-500">{t('s.caissier_responsable')}</p>
-                <p className="text-xl font-black uppercase">{reportToPrint.cashier}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="max-w-3xl mx-auto border-2 border-black rounded-xl p-10 bg-white">
-            <h3 className="text-lg font-bold tracking-tight mb-5 text-center">{t('s.etat_de_la_caisse')}</h3>
-            
-            <div className="space-y-6">
-              <div className="flex justify-between items-center text-lg border-b border-gray-300 pb-4">
-                <span className="font-bold text-gray-600">{t('s.fond_initial')}</span>
-                <span className="font-bold">{formatPrice(reportToPrint.initialFund)}</span>
-              </div>
-              <div className="flex justify-between items-center text-lg border-b border-gray-300 pb-4">
-                <span className="font-black text-gray-800">{t('s.recettes_especes_mixte')}</span>
-                <span className="font-black text-emerald-600">+{formatPrice(reportToPrint.cashSales)}</span>
-              </div>
-
-              {reportToPrint.expensesList && reportToPrint.expensesList.length > 0 ? (
-                <div className="border-b border-gray-300 pb-4">
-                  <div className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-2">{t('s.detail_des_depenses')}</div>
-                  {reportToPrint.expensesList.map(exp => (
-                    <div key={exp.id} className="flex justify-between items-center text-base py-1">
-                      <span className="font-bold text-gray-700">- {exp.label}</span>
-                      <span className="font-bold text-red-600">-{formatPrice(exp.amount)}</span>
-                    </div>
-                  ))}
-                  <div className="flex justify-between items-center text-lg mt-2 pt-2 border-t border-dashed border-gray-300">
-                    <span className="font-bold text-gray-600">{t('s.total_depenses')}</span>
-                    <span className="font-bold text-red-600">-{formatPrice(reportToPrint.totalExpenses)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-center text-lg border-b border-gray-300 pb-4">
-                  <span className="font-bold text-gray-600">{t('s.depenses')}</span>
-                  <span className="font-bold text-gray-400">0 FCFA</span>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center text-lg border-b border-gray-300 pb-4">
-                <span className="font-bold text-gray-600">{t('s.versements_cumules')}</span>
-                <span className="font-bold text-red-600">-{formatPrice(reportToPrint.totalVersements)}</span>
-              </div>
-              
-              <div className="pt-8 text-center">
-                <div className="text-gray-500 text-sm font-semibold uppercase tracking-widest mb-2">{t('s.solde_de_cloture')}</div>
-                <div className="text-5xl font-black tracking-tighter bg-gray-100 inline-block px-10 py-4 rounded-2xl border-2 border-gray-300">
-                  {formatPrice(reportToPrint.finalBalance)}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-12">
-              <h4 className="text-lg font-black uppercase tracking-widest text-center mb-4 border-b border-gray-200 pb-2">{t('s.detail_des_factures_incluses_2')}</h4>
-              {reportToPrint.invoicesList && reportToPrint.invoicesList.length > 0 ? (
-                <table className="w-full text-left border-collapse mt-4">
-                  <thead>
-                    <tr className="bg-gray-100">
-                      <th className="px-4 py-2 border border-gray-300 text-sm font-bold uppercase tracking-widest">{t('s.n_facture')}</th>
-                      <th className="px-4 py-2 border border-gray-300 text-sm font-bold uppercase tracking-widest text-right">{t('s.montant_pris_en_compte')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {reportToPrint.invoicesList.map(inv => (
-                      <tr key={inv.number}>
-                        <td className="px-4 py-2 border border-gray-300 font-bold">{inv.number}</td>
-                        <td className="px-4 py-2 border border-gray-300 text-right font-black">{formatPrice(inv.amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <p className="text-center text-gray-500 text-sm font-bold mt-4">
-                  {t('s.aucun_detail_de_factures_disponible_pour_cet')}
-                </p>
-              )}
-              <div className="mt-4 text-center text-sm font-bold text-gray-500 pt-6 border-t border-gray-200">
-                Plage de factures couverte : <span className="text-black">{reportToPrint.invoiceRange || 'Non spécifiée'}</span>
-              </div>
-            </div>
-          </div>
+        <div className="hidden">
+          <CashReportA4
+            id="closure-history-a4-print"
+            report={reportToPrint}
+            companySettings={companySettings}
+            storeName={getStoreNameForReport(reportToPrint)}
+            title={t('s.bilan_financier_copie')}
+          />
         </div>
       )}
     </>

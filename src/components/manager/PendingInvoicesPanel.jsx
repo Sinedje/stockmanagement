@@ -4,23 +4,33 @@ import React, { useState, useMemo } from 'react';
 import PrintHeader from '../common/PrintHeader';
 import { formatPrice } from '../../context/StoreContext';
 import { useSales } from '../../hooks';
-import { CarOutlined, ExclamationCircleOutlined, PrinterOutlined, SearchOutlined, WalletOutlined } from '@ant-design/icons';
-import { Tag } from 'antd';
+import { getEffectiveDeliveryStatus } from '../../utils/businessRules';
+import ReceiptView from '../cashier/ReceiptView';
+import { CarOutlined, ExclamationCircleOutlined, EyeOutlined, FileTextOutlined, PrinterOutlined, SearchOutlined, WalletOutlined } from '@ant-design/icons';
+import { Button, Tag } from 'antd';
 
 const PendingInvoicesPanel = () => {
   const t = useT();
-  const { allSales } = useSales();
+  const { allSales = [] } = useSales();
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterType, setFilterType] = useState('all'); // 'all', 'payment', 'delivery'
+  const [filterType, setFilterType] = useState('pending'); // 'pending', 'payment', 'delivery', 'all_invoices'
+  const [selectedSaleId, setSelectedSaleId] = useState(null);
+
+  const selectedSale = useMemo(
+    () => allSales.find((s) => String(s.id) === String(selectedSaleId)) || null,
+    [allSales, selectedSaleId]
+  );
 
   const pendingSales = useMemo(() => {
     let filtered = allSales.filter(s => s.status !== 'cancelled' && s.type !== 'return');
 
     filtered = filtered.filter(s => {
+      const effDelivery = getEffectiveDeliveryStatus(s);
       const isPaymentPending = s.paymentStatus === 'unpaid' || s.paymentStatus === 'partial';
-      const isDeliveryPending = s.deliveryStatus === 'pending' || s.deliveryStatus === 'partially_delivered';
+      const isDeliveryPending = effDelivery === 'pending' || effDelivery === 'partially_delivered';
 
-      if (filterType === 'all') return isPaymentPending || isDeliveryPending;
+      if (filterType === 'all_invoices') return true;
+      if (filterType === 'pending') return isPaymentPending || isDeliveryPending;
       if (filterType === 'payment') return isPaymentPending;
       if (filterType === 'delivery') return isDeliveryPending;
       return false;
@@ -28,10 +38,11 @@ const PendingInvoicesPanel = () => {
 
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
-      filtered = filtered.filter(s => 
+      filtered = filtered.filter(s =>
         (s.invoiceNumber && s.invoiceNumber.toLowerCase().includes(term)) ||
         (s.customerName && s.customerName.toLowerCase().includes(term)) ||
-        (s.cashier && s.cashier.toLowerCase().includes(term))
+        (s.cashier && s.cashier.toLowerCase().includes(term)) ||
+        (s.items || []).some(i => (i.name || '').toLowerCase().includes(term))
       );
     }
 
@@ -40,9 +51,9 @@ const PendingInvoicesPanel = () => {
   }, [allSales, searchTerm, filterType]);
 
   const columns = [
-    { 
-      key: 'invoiceNumber', 
-      title: t('s.n_facture'), 
+    {
+      key: 'invoiceNumber',
+      title: t('s.n_facture'),
       render: (val, row) => (
         <div className="flex flex-col">
           <span className="font-black text-primary">{val || `#${row.id}`}</span>
@@ -50,9 +61,9 @@ const PendingInvoicesPanel = () => {
         </div>
       )
     },
-    { 
-      key: 'customer', 
-      title: t('s.client'), 
+    {
+      key: 'customer',
+      title: t('s.client'),
       render: (_, row) => (
         <div className="flex flex-col">
           <span className="text-sm font-semibold text-text-heading">{row.customerName || 'Passager'}</span>
@@ -60,14 +71,14 @@ const PendingInvoicesPanel = () => {
         </div>
       )
     },
-    { 
-      key: 'cashier', 
-      title: t('s.caissier'), 
-      render: (val) => <span className="font-medium text-text-secondary text-[0.8rem]">{val}</span> 
+    {
+      key: 'cashier',
+      title: t('s.caissier'),
+      render: (val) => <span className="font-medium text-text-secondary text-[0.8rem]">{val}</span>
     },
-    { 
-      key: 'amounts', 
-      title: 'Finances', 
+    {
+      key: 'amounts',
+      title: 'Finances',
       render: (_, row) => (
         <div className="flex flex-col gap-1">
           <div className="flex justify-between items-center gap-4 text-[0.75rem]">
@@ -76,7 +87,7 @@ const PendingInvoicesPanel = () => {
           </div>
           <div className="flex justify-between items-center gap-4 text-[0.75rem]">
             <span className="text-text-muted">{t('s.paye_3')}</span>
-            <span className="font-bold text-emerald-500">{formatPrice(row.amountPaid)}</span>
+            <span className="font-bold text-emerald-500">{formatPrice(row.amountPaid ?? row.total)}</span>
           </div>
           {row.amountDue > 0 && (
             <div className="flex justify-between items-center gap-4 text-[0.75rem] pt-1 border-t border-black/5 dark:border-white/5">
@@ -87,23 +98,43 @@ const PendingInvoicesPanel = () => {
         </div>
       )
     },
-    { 
-      key: 'paymentStatus', 
-      title: t('s.paiement'), 
+    {
+      key: 'paymentStatus',
+      title: t('s.paiement'),
       render: (val) => {
-        if (val === 'fully_paid') return <Tag color="success">{t('s.paye')}</Tag>;
+        if (!val || val === 'fully_paid') return <Tag color="success">{t('s.paye')}</Tag>;
         if (val === 'partial') return <Tag color="warning">{t('s.partiel')}</Tag>;
         return <Tag color="error">{t('s.impaye')}</Tag>;
       }
     },
-    { 
-      key: 'deliveryStatus', 
-      title: t('s.livraison'), 
-      render: (val) => {
-        if (val === 'delivered') return <Tag color="success">{t('s.livre')}</Tag>;
-        if (val === 'partially_delivered') return <Tag color="warning">{t('s.partiel')}</Tag>;
+    {
+      key: 'deliveryStatus',
+      title: t('s.livraison'),
+      render: (_, row) => {
+        const eff = getEffectiveDeliveryStatus(row);
+        if (eff === 'delivered') return <Tag color="success">{t('s.livre')}</Tag>;
+        if (eff === 'partially_delivered') return <Tag color="warning">{t('s.partiel')}</Tag>;
         return <Tag color="default">{t('s.non_livre')}</Tag>;
       }
+    },
+    {
+      key: 'actions',
+      title: t('s.actions'),
+      align: 'right',
+      render: (_, row) => (
+        <Button
+          size="small"
+          icon={<EyeOutlined style={{ fontSize: 14 }} />}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedSaleId(row.id);
+          }}
+          className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white font-semibold"
+          title={t('s.voir_la_facture')}
+        >
+          Voir / PDF
+        </Button>
+      )
     }
   ];
 
@@ -125,59 +156,65 @@ const PendingInvoicesPanel = () => {
             }
             .no-print { display: none !important; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-            th, td { border: 1px solid #ddd; padding: 12px; text-align: left; font-size: 10pt; }
+            th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 9pt; }
             th { background-color: #f2f2f2 !important; -webkit-print-color-adjust: exact; }
           }
         `}
       </style>
       <div className="glass-panel rounded-xl p-4 no-print">
         <div className="flex items-center justify-between gap-3 flex-wrap mb-5">
-          
-          <div className="flex flex-col sm:flex-row items-center gap-4">
-            <div className="flex bg-black/5 dark:bg-white/5 p-1 rounded-xl">
+          <div className="flex flex-col sm:flex-row items-center gap-3 flex-wrap">
+            <div className="flex bg-black/5 dark:bg-white/5 p-1 rounded-xl flex-wrap">
               <button
-                className={`px-4 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-2 ${filterType === 'all' ? 'bg-white dark:bg-dark-paper text-primary shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
-                onClick={() => setFilterType('all')}
+                className={`px-3.5 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-1.5 ${filterType === 'pending' ? 'bg-white dark:bg-dark-paper text-primary shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
+                onClick={() => setFilterType('pending')}
               >
-                Tout
+                En attente
               </button>
               <button
-                className={`px-4 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-2 ${filterType === 'payment' ? 'bg-white dark:bg-dark-paper text-red-500 shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
+                className={`px-3.5 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-1.5 ${filterType === 'payment' ? 'bg-white dark:bg-dark-paper text-red-500 shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
                 onClick={() => setFilterType('payment')}
               >
                 <WalletOutlined style={{ fontSize: 14 }} /> {t('s.impayees')}
               </button>
               <button
-                className={`px-4 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-2 ${filterType === 'delivery' ? 'bg-white dark:bg-dark-paper text-orange-500 shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
+                className={`px-3.5 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-1.5 ${filterType === 'delivery' ? 'bg-white dark:bg-dark-paper text-orange-500 shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
                 onClick={() => setFilterType('delivery')}
               >
                 <CarOutlined style={{ fontSize: 14 }} /> {t('s.non_livrees')}
               </button>
+              <button
+                className={`px-3.5 py-2 text-[0.75rem] font-bold rounded-lg transition-all flex items-center gap-1.5 ${filterType === 'all_invoices' ? 'bg-white dark:bg-dark-paper text-primary shadow-sm' : 'text-text-muted hover:text-text-heading'}`}
+                onClick={() => setFilterType('all_invoices')}
+              >
+                <FileTextOutlined style={{ fontSize: 14 }} /> Toutes les factures
+              </button>
             </div>
             <div className="relative w-full sm:w-64">
               <SearchOutlined style={{ fontSize: 18 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input 
+              <input
                 type="text"
                 placeholder={t('s.rechercher')}
-                className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-2xl pl-12 pr-4 py-3 text-[0.85rem] text-text-heading focus:outline-none focus:border-primary/50 transition-all font-bold"
+                className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-2xl pl-12 pr-4 py-2.5 text-[0.85rem] text-text-heading focus:outline-none focus:border-primary/50 transition-all font-bold"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
               />
             </div>
             <button
               onClick={() => window.print()}
-              className="flex items-center gap-2 px-4 py-3 bg-primary text-white rounded-xl font-bold hover:opacity-90 transition-opacity shadow-lg shadow-primary/30 shrink-0"
+              className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-xl font-bold hover:opacity-90 transition-opacity shadow-lg shadow-primary/30 shrink-0 text-xs"
               title={t('s.imprimer_ou_sauvegarder_en_pdf')}
             >
-              <PrinterOutlined style={{ fontSize: 18 }} />
-              <span className="hidden sm:inline">{t('s.imprimer_pdf')}</span>
+              <PrinterOutlined style={{ fontSize: 16 }} />
+              <span className="hidden sm:inline">{t('s.imprimer_pdf')} (Liste)</span>
             </button>
           </div>
         </div>
 
-        <Table 
-          columns={columns} 
-          data={pendingSales} 
+        <Table
+          columns={columns}
+          data={pendingSales}
+          onRowClick={(row) => setSelectedSaleId(row.id)}
         />
 
         {pendingSales.length === 0 && (
@@ -190,6 +227,16 @@ const PendingInvoicesPanel = () => {
         )}
       </div>
 
+      {/* Modale complète de facture (identique à la caisse) avec impression PDF */}
+      {selectedSale && (
+        <ReceiptView
+          sale={selectedSale}
+          onClose={() => setSelectedSaleId(null)}
+          showDeliveryBreakdown={true}
+        />
+      )}
+
+      {/* Impression de la liste globale */}
       <div className="hidden print:block print-area">
         <div className="text-center mb-5">
           <PrintHeader title={t('s.suivi_des_factures_impayees_non_livrees')} />
@@ -202,6 +249,7 @@ const PendingInvoicesPanel = () => {
               <th>{t('s.date')}</th>
               <th>{t('s.client')}</th>
               <th>{t('s.caissier')}</th>
+              <th>Articles</th>
               <th>{t('s.total')}</th>
               <th>{t('s.paye_2')}</th>
               <th>{t('s.reste')}</th>
@@ -210,26 +258,32 @@ const PendingInvoicesPanel = () => {
             </tr>
           </thead>
           <tbody>
-            {pendingSales.map(sale => (
-              <tr key={sale.id}>
-                <td><strong>{sale.invoiceNumber || `#${sale.id}`}</strong></td>
-                <td>{new Date(sale.date).toLocaleDateString('fr-FR')}</td>
-                <td>{sale.customerName || 'Passager'}</td>
-                <td>{sale.cashier}</td>
-                <td>{formatPrice(sale.total)}</td>
-                <td>{formatPrice(sale.amountPaid)}</td>
-                <td style={{ color: sale.amountDue > 0 ? 'red' : 'inherit' }}><strong>{formatPrice(sale.amountDue)}</strong></td>
-                <td>
-                  {sale.paymentStatus === 'fully_paid' ? 'PAYÉ' : sale.paymentStatus === 'partial' ? 'PARTIEL' : 'IMPAYÉ'}
-                </td>
-                <td>
-                  {sale.deliveryStatus === 'delivered' ? 'LIVRÉ' : sale.deliveryStatus === 'partially_delivered' ? 'PARTIEL' : 'NON LIVRÉ'}
-                </td>
-              </tr>
-            ))}
+            {pendingSales.map(sale => {
+              const effDelivery = getEffectiveDeliveryStatus(sale);
+              return (
+                <tr key={sale.id}>
+                  <td><strong>{sale.invoiceNumber || `#${sale.id}`}</strong></td>
+                  <td>{new Date(sale.date).toLocaleDateString('fr-FR')}</td>
+                  <td>{sale.customerName || 'Passager'}</td>
+                  <td>{sale.cashier}</td>
+                  <td>
+                    {(sale.items || []).map(i => `${i.name} (x${i.quantity})`).join(', ')}
+                  </td>
+                  <td>{formatPrice(sale.total)}</td>
+                  <td>{formatPrice(sale.amountPaid ?? sale.total)}</td>
+                  <td style={{ color: sale.amountDue > 0 ? 'red' : 'inherit' }}><strong>{formatPrice(sale.amountDue || 0)}</strong></td>
+                  <td>
+                    {(!sale.paymentStatus || sale.paymentStatus === 'fully_paid') ? 'PAYÉ' : sale.paymentStatus === 'partial' ? 'PARTIEL' : 'IMPAYÉ'}
+                  </td>
+                  <td>
+                    {effDelivery === 'delivered' ? 'LIVRÉ' : effDelivery === 'partially_delivered' ? 'PARTIEL' : 'NON LIVRÉ'}
+                  </td>
+                </tr>
+              );
+            })}
             {pendingSales.length === 0 && (
               <tr>
-                <td colSpan="9" className="text-center py-4">{t('s.aucune_facture_en_attente')}</td>
+                <td colSpan="10" className="text-center py-4">{t('s.aucune_facture_en_attente')}</td>
               </tr>
             )}
           </tbody>

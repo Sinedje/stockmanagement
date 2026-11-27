@@ -2,10 +2,10 @@ import { useT } from '../../i18n/I18nContext';
 import React, { useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import { estimateProfit, ESTIMATED_MARGIN_LABEL } from '../../utils/businessRules';
-import { useProducts, useSales, useStores, useUsers } from '../../hooks';
+import { useProducts, useSales, useStores, useUsers, useCustomers } from '../../hooks';
 import StatsCard from '../common/StatsCard';
 import Widget, { WidgetRow, makeNavigator } from '../common/Widget';
-import { CarOutlined, ClockCircleOutlined, CreditCardOutlined, DollarOutlined, HomeOutlined, InboxOutlined, RiseOutlined, ShoppingCartOutlined, WarningOutlined } from '@ant-design/icons';
+import { CarOutlined, ClockCircleOutlined, CreditCardOutlined, DollarOutlined, HomeOutlined, InboxOutlined, RiseOutlined, ShoppingCartOutlined, WalletOutlined, WarningOutlined } from '@ant-design/icons';
 
 const DashboardHome = ({ onNavigate, availableTabs }) => {
   const t = useT();
@@ -14,6 +14,7 @@ const DashboardHome = ({ onNavigate, availableTabs }) => {
   const { sales, allSales, totalRevenue, todaySales, todayRevenue } = useSales();
   const { stores } = useStores();
   const { allCashierProducts } = useUsers();
+  const { globalDepositStats = { totalDeposited: 0, totalUsed: 0, totalRemaining: 0 } } = useCustomers();
 
   const pendingDeliveries = useMemo(
     () => allSales.filter(s => s.status !== 'cancelled' && s.deliveryStatus !== 'delivered'),
@@ -42,9 +43,18 @@ const DashboardHome = ({ onNavigate, availableTabs }) => {
         <StatsCard icon={WarningOutlined} label={t('s.stock_faible')} value={lowStockProducts.length} accentColor="#ef4444" changeDir={lowStockProducts.length > 0 ? 'down' : 'up'} change={lowStockProducts.length > 0 ? 'À réapprovisionner' : 'Sain'} />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <StatsCard icon={CarOutlined} label={t('s.livraisons_en_attente')} value={pendingDeliveries.length} accentColor="#f97316" changeDir={pendingDeliveries.length > 0 ? 'down' : 'up'} change={pendingDeliveries.length > 0 ? 'À traiter' : 'Tout livré'} />
         <StatsCard icon={CreditCardOutlined} label={t('s.creances_en_attente')} value={formatPrice(totalUnpaid)} accentColor="#ef4444" changeDir="down" change="À recouvrer" />
+        <StatsCard
+          icon={WalletOutlined}
+          label="Solde Dépôts Clients"
+          value={formatPrice(globalDepositStats.totalRemaining)}
+          accentColor="#10b981"
+          change={`Utilisé : ${formatPrice(globalDepositStats.totalUsed)}`}
+          onClick={go('customers')}
+          title="Cliquer pour voir l'état détaillé des dépôts clients"
+        />
         <StatsCard icon={RiseOutlined} label={`Bénéfice estimé (${ESTIMATED_MARGIN_LABEL})`} value={formatPrice(totalProfit)} accentColor="#10b981" />
       </div>
 

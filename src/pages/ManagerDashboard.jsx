@@ -12,12 +12,14 @@ import ReleaseNotes from '../components/manager/ReleaseNotes';
 import ManagerDeliveries from '../components/manager/ManagerDeliveries';
 import StockEntryPanel from '../components/manager/StockEntryPanel';
 import ProductList from '../components/cashier/ProductList';
+import CustomerList from '../components/cashier/CustomerList';
 import ClosureHistory from '../components/common/ClosureHistory';
 import TransferManager from '../components/manager/TransferManager';
 import BreakagePanel from '../components/manager/BreakagePanel';
 import PendingInvoicesPanel from '../components/manager/PendingInvoicesPanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
-import { AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SettingOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
+import ProductTrackingPanel from '../components/manager/ProductTrackingPanel';
+import { AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SettingOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
 import { useAuth } from '../context/AuthContext';
 import { useT } from '../i18n/I18nContext';
 import { useStores, useProducts } from '../hooks';
@@ -40,6 +42,7 @@ const sidebarItems = [
     children: [
       { id: 'stock_entry', labelKey: 'nav.stock_entry', icon: PlusCircleOutlined },
       { id: 'articles', labelKey: 'nav.articles', icon: ShoppingOutlined },
+      { id: 'product_tracking', labelKey: 'nav.product_tracking', icon: FileSearchOutlined },
       { id: 'inventory', labelKey: 'nav.inventory', icon: AuditOutlined },
       { id: 'transfers', labelKey: 'nav.transfers', icon: SwapOutlined },
       { id: 'breakage', labelKey: 'nav.breakage', icon: DropboxOutlined },
@@ -63,6 +66,7 @@ const sidebarItems = [
     icon: BankOutlined,
     children: [
       { id: 'financial', labelKey: 'nav.financial', icon: WalletOutlined },
+      { id: 'customers', label: 'Clients & Dépôts', icon: TeamOutlined },
       { id: 'reports', labelKey: 'nav.reports', icon: BarChartOutlined },
     ],
   },
@@ -99,7 +103,7 @@ const ManagerDashboard = () => {
   };
 
   // `labelKey` est résolu ici : la navigation suit la langue choisie.
-  const localise = (node) => ({ ...node, label: t(node.labelKey) });
+  const localise = (node) => ({ ...node, label: node.labelKey ? t(node.labelKey) : node.label });
   const withBadge = (node) => (badges[node.id] ? { ...localise(node), badge: badges[node.id] } : localise(node));
   const items = sidebarItems.map(group =>
     group.children ? { ...localise(group), children: group.children.map(withBadge) } : withBadge(group)
@@ -113,7 +117,8 @@ const ManagerDashboard = () => {
     sales: t('s.historique_des_ventes'),
     pending_invoices: t('s.suivi_des_factures'),
     deliveries: t('s.suivi_des_livraisons'),
-    financial: 'Bilan Financier Global',
+    financial: 'Bilan de Caisse Global',
+    customers: 'Clients & État des Dépôts',
     reports: t('s.liste_des_bilans_de_caisse'),
     releases: t('s.bons_de_sortie_marchandises'),
     breakage: 'Casses & Reconditionnement',
@@ -132,11 +137,13 @@ const ManagerDashboard = () => {
     price_surveillance: 'Surveiller les factures dont des articles ont été vendus sous le prix minimum',
     deliveries: t('s.suivi_en_temps_reel_des_sorties_de_stock_par'),
     financial: t('s.suivi_financier_de_tous_les_points_de_vente_'),
+    customers: 'Suivi en temps réel des comptes clients, dépôts disponibles et dépôts utilisés',
     reports: 'Consulter l\'historique des clôtures journalières',
     releases: t('s.suivi_et_export_des_sorties_marchandises'),
     breakage: t('s.gerez_vos_cartons_endommages_et_le_reconditi'),
     transfers: t('s.gerer_les_envois_et_receptions_de_stock_entr'),
     articles: t('s.catalogue_complet_des_produits'),
+    product_tracking: "Historique détaillé de toutes les entrées et sorties d'un article dans chaque magasin",
     stores: t('s.gerez_vos_points_de_vente'),
     cashiers: t('s.gerez_vos_comptes_caissiers_et_magasiniers'),
   };
@@ -146,7 +153,7 @@ const ManagerDashboard = () => {
       items={items}
       activeItem={activeTab}
       onItemClick={setActiveTab}
-      title={t(`nav.${activeTab}`)}
+      title={activeTab === 'customers' ? titles.customers : t(`nav.${activeTab}`)}
       subtitle={subtitles[activeTab]}
     >
       {activeTab === 'dashboard' && <DashboardHome onNavigate={setActiveTab} availableTabs={availableTabs} />}
@@ -154,11 +161,13 @@ const ManagerDashboard = () => {
       {activeTab === 'inventory' && <PhysicalInventory />}
       {activeTab === 'stock_entry' && <StockEntryPanel />}
       {activeTab === 'articles' && <ProductList />}
+      {activeTab === 'product_tracking' && <ProductTrackingPanel />}
       {activeTab === 'sales' && <SalesHistory />}
       {activeTab === 'pending_invoices' && <PendingInvoicesPanel />}
       {activeTab === 'price_surveillance' && <BelowMinPriceSurveillance />}
       {activeTab === 'deliveries' && <ManagerDeliveries />}
       {activeTab === 'financial' && <GlobalFinancialReport />}
+      {activeTab === 'customers' && <CustomerList />}
       {activeTab === 'reports' && <ClosureHistory />}
       {activeTab === 'releases' && <ReleaseNotes />}
       {activeTab === 'breakage' && <BreakagePanel />}

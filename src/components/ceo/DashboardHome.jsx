@@ -1,24 +1,58 @@
 import { useT } from '../../i18n/I18nContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Button, Tag, Select } from 'antd';
 import { formatPrice } from '../../context/StoreContext';
-import { estimateProfit, ESTIMATED_MARGIN_LABEL } from '../../utils/businessRules';
-import { useSales, useStores, useUsers } from '../../hooks';
+import { estimateProfit, ESTIMATED_MARGIN_LABEL, getEffectiveDeliveryStatus } from '../../utils/businessRules';
+import { useSales, useStores, useUsers, useSettings } from '../../hooks';
 import StatsCard from '../common/StatsCard';
+import Modal from '../common/Modal';
+import ReceiptView from '../cashier/ReceiptView';
+import { printHeaderHtml } from '../common/PrintHeader';
 import Widget, { WidgetRow, makeNavigator } from '../common/Widget';
 import DateField from '../common/DateField';
-import { BankOutlined, CalendarOutlined, CloseOutlined, DollarOutlined, InboxOutlined, ProjectOutlined, RiseOutlined, WarningOutlined } from '@ant-design/icons';
+import { BankOutlined, CalendarOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DollarOutlined, EyeOutlined, FileTextOutlined, InboxOutlined, PrinterOutlined, ProjectOutlined, RiseOutlined, SearchOutlined, ShopOutlined, UserOutlined, WarningOutlined } from '@ant-design/icons';
+
+const toTodayYmd = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+const parseLocalStart = (ymd) => {
+  if (!ymd) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return new Date(ymd);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
+const parseLocalEnd = (ymd) => {
+  if (!ymd) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) {
+    const dt = new Date(ymd);
+    dt.setHours(23, 59, 59, 999);
+    return dt;
+  }
+  return new Date(y, m - 1, d, 23, 59, 59, 999);
+};
 
 const CEODashboardHome = ({ onNavigate, availableTabs }) => {
   const t = useT();
   const go = makeNavigator(onNavigate, availableTabs);
   const { allSales, versements } = useSales();
   const { stores } = useStores();
-  const { allCashierProducts } = useUsers();
+  const { allCashierProducts, users = [], staffWithCodes = [] } = useUsers();
+  const { companySettings } = useSettings();
 
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  // Par défaut : bilans de la journée en cours (modifiable librement par chaque utilisateur)
+  const todayYmd = toTodayYmd();
+  const [startDate, setStartDate] = useState(() => toTodayYmd());
+  const [endDate, setEndDate] = useState(() => toTodayYmd());
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [showReceivablesModal, setShowReceivablesModal] = useState(false);
+  const [receivablesSearch, setReceivablesSearch] = useState('');
+  const [receivablesStoreFilter, setReceivablesStoreFilter] = useState('all');
+  const [selectedReceivableSaleId, setSelectedReceivableSaleId] = useState(null);
 
   // Modale : fermeture au clavier et blocage du défilement de l'arrière-plan.
   useEffect(() => {
@@ -33,10 +67,10 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
     };
   }, [selectedProduct]);
 
-  // Bornes de la période, recalculées une seule fois par changement de filtre.
+  // Bornes locales de la période, recalculées une seule fois par changement de filtre.
   const range = useMemo(() => ({
-    from: startDate ? new Date(startDate) : null,
-    to: endDate ? (() => { const d = new Date(endDate); d.setHours(23, 59, 59, 999); return d; })() : null,
+    from: parseLocalStart(startDate),
+    to: parseLocalEnd(endDate),
   }), [startDate, endDate]);
 
   const validSales = useMemo(() => allSales.filter(s => {
@@ -45,28 +79,189 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
     return (!range.from || d >= range.from) && (!range.to || d <= range.to);
   }), [allSales, range]);
 
+  // Ventes commerciales de la période (hors reprises d'anciens non-livrés antérieurs au démarrage)
+  const commercialSales = useMemo(
+    () => validSales.filter(s => s.paymentMethod !== 'Reprise Antérieure'),
+    [validSales]
+  );
+
   const validVersements = useMemo(() => versements.filter(v => {
     const d = new Date(v.date);
     return (!range.from || d >= range.from) && (!range.to || d <= range.to);
   }), [versements, range]);
 
   // --- Indicateurs globaux ---
-  const globalRevenue = validSales.reduce((sum, s) => sum + s.total, 0);
+  const globalRevenue = commercialSales.reduce((sum, s) => sum + s.total, 0);
   const globalEstimatedProfit = estimateProfit(globalRevenue);
   const globalOwed = validSales.reduce((sum, s) => sum + (s.amountDue || 0), 0);
   const globalStockValue = allCashierProducts.reduce((sum, p) => sum + (p.cost * p.stock), 0);
   const globalVersements = validVersements.reduce((sum, v) => sum + v.amount, 0);
 
-  // --- Magasins, triés par chiffre d'affaires : le widget n'en montre que les premiers ---
-  const storeStats = useMemo(() => stores
-    .map(store => {
-      const revenue = validSales.filter(s => s.storeId === store.id).reduce((sum, s) => sum + s.total, 0);
-      const stockValue = allCashierProducts
-        .filter(p => p.storeId === store.id)
-        .reduce((sum, p) => sum + (p.cost * p.stock), 0);
-      return { id: store.id, name: store.name, revenue, stockValue };
-    })
-    .sort((a, b) => b.revenue - a.revenue), [stores, validSales, allCashierProducts]);
+  // --- Factures en créance (impayées ou partiellement payées) ---
+  const receivableSales = useMemo(() => {
+    return validSales
+      .filter(s => (Number(s.amountDue) || 0) > 0 && s.type !== 'return')
+      .map(s => ({
+        ...s,
+        storeName: stores.find(st => String(st.id) === String(s.storeId))?.name || 'Magasin principal',
+      }))
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+  }, [validSales, stores]);
+
+  const filteredReceivables = useMemo(() => {
+    let list = receivableSales;
+    if (receivablesStoreFilter !== 'all') {
+      list = list.filter(s => String(s.storeId) === String(receivablesStoreFilter));
+    }
+    if (receivablesSearch.trim()) {
+      const term = receivablesSearch.toLowerCase().trim();
+      list = list.filter(s =>
+        (s.invoiceNumber || '').toLowerCase().includes(term) ||
+        (s.customerName || 'passager').toLowerCase().includes(term) ||
+        (s.customerPhone || '').toLowerCase().includes(term) ||
+        (s.cashier || '').toLowerCase().includes(term) ||
+        (s.storeName || '').toLowerCase().includes(term) ||
+        (s.items || []).some(i => (i.name || '').toLowerCase().includes(term))
+      );
+    }
+    return list;
+  }, [receivableSales, receivablesStoreFilter, receivablesSearch]);
+
+  const receivablesSummary = useMemo(() => {
+    const totalInvoiced = filteredReceivables.reduce((sum, s) => sum + Number(s.total || 0), 0);
+    const totalPaid = filteredReceivables.reduce((sum, s) => sum + Number(s.amountPaid ?? Math.max(0, (s.total || 0) - (s.amountDue || 0))), 0);
+    const totalDue = filteredReceivables.reduce((sum, s) => sum + Number(s.amountDue || 0), 0);
+    return { count: filteredReceivables.length, totalInvoiced, totalPaid, totalDue };
+  }, [filteredReceivables]);
+
+  const selectedReceivableSale = useMemo(
+    () => allSales.find(s => String(s.id) === String(selectedReceivableSaleId)) || null,
+    [allSales, selectedReceivableSaleId]
+  );
+
+  const handlePrintReceivablesA4 = () => {
+    const win = window.open('', '_blank', 'width=960,height=750');
+    if (!win) return;
+    const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+    const rowsHtml = filteredReceivables.map((s) => {
+      const effDel = getEffectiveDeliveryStatus(s);
+      const delLabel = effDel === 'delivered' ? 'Livré' : effDel === 'partially_delivered' ? 'Partiel' : 'En attente';
+      const itemsStr = (s.items || []).map(i => `${i.name} (x${i.quantity})`).join(', ');
+      const paid = Number(s.amountPaid ?? Math.max(0, (s.total || 0) - (s.amountDue || 0)));
+      return `
+        <tr>
+          <td style="font-weight:700">${esc(s.invoiceNumber || `#${s.id}`)}</td>
+          <td>${new Date(s.date).toLocaleDateString('fr-FR')} ${new Date(s.date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</td>
+          <td><strong>${esc(s.cashier || '—')}</strong><div style="font-size:7.5pt;color:#555">${esc(s.storeName)}</div></td>
+          <td><strong>${esc(s.customerName || 'Passager')}</strong>${s.customerPhone ? `<div style="font-size:7.5pt;color:#555">${esc(s.customerPhone)}</div>` : ''}</td>
+          <td style="font-size:7.5pt">${esc(itemsStr || '—')} <span style="color:#555">[${delLabel}]</span></td>
+          <td style="text-align:right;font-weight:700">${esc(formatPrice(s.total))}</td>
+          <td style="text-align:right;color:#059669">${esc(formatPrice(paid))}</td>
+          <td style="text-align:right;font-weight:900;color:#dc2626">${esc(formatPrice(s.amountDue))}</td>
+        </tr>`;
+    }).join('');
+
+    win.document.open();
+    win.document.write(`
+      <html>
+        <head>
+          <title>État des Créances Clients</title>
+          <style>
+            @page { size: A4 portrait; margin: 10mm; }
+            body { font-family: Arial, sans-serif; color: #111; margin: 0; padding: 0; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            th, td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; vertical-align: top; }
+            th { background: #f1f5f9; font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.3px; }
+            .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 10px; }
+            .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
+            .kpi-label { font-size: 7pt; text-transform: uppercase; color: #64748b; font-weight: bold; }
+            .kpi-val { font-size: 10.5pt; font-weight: 900; margin-top: 2px; }
+          </style>
+        </head>
+        <body>
+          ${printHeaderHtml(companySettings, {
+            title: 'ÉTAT DÉTAILLÉ DES CRÉANCES CLIENTS',
+            subtitle: startDate || endDate ? `Période : ${startDate || '...'} au ${endDate || '...'}` : 'Toutes périodes confondues',
+          })}
+          <div class="kpis">
+            <div class="kpi"><div class="kpi-label">Factures en créance</div><div class="kpi-val">${receivablesSummary.count}</div></div>
+            <div class="kpi"><div class="kpi-label">Total Facturé</div><div class="kpi-val">${esc(formatPrice(receivablesSummary.totalInvoiced))}</div></div>
+            <div class="kpi"><div class="kpi-label">Déjà Encaissé</div><div class="kpi-val" style="color:#059669">${esc(formatPrice(receivablesSummary.totalPaid))}</div></div>
+            <div class="kpi"><div class="kpi-label">Reste à Recouvrer</div><div class="kpi-val" style="color:#dc2626">${esc(formatPrice(receivablesSummary.totalDue))}</div></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>N° Facture</th>
+                <th>Date & Heure</th>
+                <th>Caisse / Magasin</th>
+                <th>Client</th>
+                <th>Articles & Livraison</th>
+                <th style="text-align:right">Total</th>
+                <th style="text-align:right">Payé</th>
+                <th style="text-align:right">Reste dû</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:12px">Aucune créance</td></tr>'}</tbody>
+          </table>
+          <script>setTimeout(() => { window.print(); window.close(); }, 250);</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  // --- Magasins, triés par chiffre d'affaires, avec scission détaillée des performances par caisse ---
+  const storeStats = useMemo(() => {
+    const cashierSource = staffWithCodes.length > 0 ? staffWithCodes : users;
+    return stores
+      .map(store => {
+        const sId = String(store.id);
+        const storeSales = commercialSales.filter(s => String(s.storeId) === sId);
+        const revenue = storeSales.reduce((sum, s) => sum + Number(s.total || 0), 0);
+        const stockValue = allCashierProducts
+          .filter(p => String(p.storeId) === sId)
+          .reduce((sum, p) => sum + (Number(p.cost || 0) * Number(p.stock || 0)), 0);
+
+        // Caisses rattachées à ce magasin + caisses ayant enregistré des ventes sur ce magasin
+        const byCashier = new Map();
+        cashierSource
+          .filter(u => u.role === 'cashier' && String(u.storeId) === sId)
+          .forEach(u => {
+            byCashier.set(u.name, {
+              name: u.name,
+              code: u.staffCode || '',
+              revenue: 0,
+              invoiceCount: 0,
+              isAssigned: true,
+            });
+          });
+
+        storeSales.forEach(sale => {
+          const cName = sale.cashier || 'Non attribué';
+          if (!byCashier.has(cName)) {
+            const matchedUser = cashierSource.find(u => u.name === cName);
+            byCashier.set(cName, {
+              name: cName,
+              code: matchedUser?.staffCode || sale.cashierCode || '',
+              revenue: 0,
+              invoiceCount: 0,
+              isAssigned: String(matchedUser?.storeId || '') === sId,
+            });
+          }
+          const entry = byCashier.get(cName);
+          entry.revenue += Number(sale.total || 0);
+          if (sale.type !== 'return') entry.invoiceCount += 1;
+        });
+
+        const cashiersBreakdown = Array.from(byCashier.values()).sort(
+          (a, b) => b.revenue - a.revenue || (a.code || a.name).localeCompare(b.code || b.name)
+        );
+
+        return { id: store.id, name: store.name, revenue, stockValue, cashiersBreakdown };
+      })
+      .sort((a, b) => b.revenue - a.revenue);
+  }, [stores, commercialSales, allCashierProducts, users, staffWithCodes]);
 
   // --- Meilleures ventes du catalogue ---
   const topProducts = useMemo(() => {
@@ -75,7 +270,7 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
       id: p.id, name: p.name, storeName: p.storeName, stock: p.stock,
       image: p.image || '', quantitySold: 0, revenue: 0,
     }));
-    validSales.forEach(sale => sale.items.forEach(item => {
+    commercialSales.forEach(sale => sale.items.forEach(item => {
       const stat = stats.get(item.productId)
         || [...stats.values()].find(s => s.name === item.name);
       if (stat) {
@@ -86,7 +281,7 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
     return [...stats.values()]
       .filter(s => s.quantitySold > 0)
       .sort((a, b) => b.quantitySold - a.quantitySold);
-  }, [allCashierProducts, validSales]);
+  }, [allCashierProducts, commercialSales]);
 
   const lowStock = useMemo(
     () => allCashierProducts.filter(p => p.stock <= 5).sort((a, b) => a.stock - b.stock),
@@ -96,22 +291,40 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
   return (
     <div className="animate-fade-in space-y-5">
 
-      {/* Période d'analyse */}
+      {/* Période d'analyse — Journée en cours par défaut, librement modifiable */}
       <div className="glass-panel rounded-xl p-4 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex items-center gap-2.5 text-text-secondary shrink-0">
           <CalendarOutlined style={{ fontSize: 15 }} className="text-primary" />
           <span className="text-[0.78rem] font-semibold">{t('s.periode_d_analyse')}</span>
+          {startDate === todayYmd && endDate === todayYmd && (
+            <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[0.65rem] font-bold uppercase tracking-wider">
+              Aujourd'hui
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-2 sm:ml-auto w-full sm:w-auto">
+        <div className="flex items-center gap-2 sm:ml-auto w-full sm:w-auto flex-wrap">
+          <button
+            type="button"
+            onClick={() => { setStartDate(todayYmd); setEndDate(todayYmd); }}
+            className={`px-2.5 py-1.5 rounded-lg text-[0.72rem] font-bold transition-colors shrink-0 cursor-pointer ${
+              startDate === todayYmd && endDate === todayYmd
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-black/5 dark:bg-white/5 text-text-secondary hover:bg-primary/10 hover:text-primary'
+            }`}
+          >
+            Aujourd'hui
+          </button>
           <DateField value={startDate} onChange={setStartDate} placeholder={t('s.du')} className="flex-1 sm:flex-none" />
           <span className="text-text-muted text-[0.72rem]">au</span>
           <DateField value={endDate} onChange={setEndDate} placeholder={t('s.au')} className="flex-1 sm:flex-none" />
           {(startDate || endDate) && (
             <button
+              type="button"
               onClick={() => { setStartDate(''); setEndDate(''); }}
-              className="px-2.5 py-1.5 rounded-lg text-[0.72rem] font-semibold text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+              className="px-2.5 py-1.5 rounded-lg text-[0.72rem] font-semibold text-red-500 hover:bg-red-500/10 transition-colors shrink-0 cursor-pointer"
+              title="Afficher le cumul global sans filtre de date"
             >
-              Effacer
+              Toutes dates
             </button>
           )}
         </div>
@@ -122,7 +335,16 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
         <StatsCard icon={DollarOutlined} label={t('s.chiffre_d_affaires')} value={formatPrice(globalRevenue)} accentColor="#10b981" />
         <StatsCard icon={ProjectOutlined} label={`Bénéfice estimé (${ESTIMATED_MARGIN_LABEL})`} value={formatPrice(globalEstimatedProfit)} accentColor="#059669" />
         <StatsCard icon={InboxOutlined} label={t('s.valeur_du_stock')} value={formatPrice(globalStockValue)} accentColor="#8b5cf6" />
-        <StatsCard icon={WarningOutlined} label={t('s.creances')} value={formatPrice(globalOwed)} accentColor="#ef4444" changeDir={globalOwed > 0 ? 'down' : 'up'} change={globalOwed > 0 ? 'À recouvrer' : 'Sain'} />
+        <StatsCard
+          icon={WarningOutlined}
+          label={t('s.creances')}
+          value={formatPrice(globalOwed)}
+          accentColor="#ef4444"
+          changeDir={globalOwed > 0 ? 'down' : 'up'}
+          change={globalOwed > 0 ? `À recouvrer (${receivableSales.length} fact.) · Voir détails →` : 'Aucune créance · Voir →'}
+          onClick={() => setShowReceivablesModal(true)}
+          title="Cliquer pour afficher toutes les factures en créance et leurs détails"
+        />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -135,11 +357,44 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
         <Widget
           title={t('s.magasins_les_plus_performants')} icon={BankOutlined} accentColor="#6366f1"
           items={storeStats}
+          max={Math.max(5, stores.length)}
           onSeeMore={go('stores')} seeMoreLabel={t('s.tous_les_magasins')}
           emptyText={t('s.aucun_magasin')}
           renderItem={(s) => (
-            <WidgetRow label={s.name} sub={`Stock : ${formatPrice(s.stockValue)}`}
-              value={formatPrice(s.revenue)} valueClassName="text-primary" />
+            <div className="space-y-1.5">
+              <WidgetRow
+                label={s.name}
+                sub={`Stock : ${formatPrice(s.stockValue)}`}
+                value={formatPrice(s.revenue)}
+                valueClassName="text-primary"
+              />
+              {Array.isArray(s.cashiersBreakdown) && s.cashiersBreakdown.length > 0 && (
+                <div className="pl-2.5 ml-1 border-l-2 border-indigo-500/30 space-y-1 pt-0.5">
+                  {s.cashiersBreakdown.map((c) => (
+                    <div
+                      key={c.name}
+                      className="flex items-center justify-between gap-2 text-[0.7rem] bg-black/[0.025] dark:bg-white/[0.03] px-2 py-1 rounded-md"
+                    >
+                      <span className="text-text-secondary font-medium truncate flex items-center gap-1.5" title={c.name}>
+                        <UserOutlined style={{ fontSize: 10 }} className="text-indigo-500 shrink-0" />
+                        {c.code && (
+                          <span className="px-1 py-0 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-black text-[0.6rem]">
+                            Caisse {c.code}
+                          </span>
+                        )}
+                        <span className="truncate">{c.name}</span>
+                        <span className="text-[0.62rem] text-text-muted shrink-0">
+                          ({c.invoiceCount} fact.)
+                        </span>
+                      </span>
+                      <span className={`font-bold tabular-nums shrink-0 ${c.revenue > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-muted'}`}>
+                        {formatPrice(c.revenue)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         />
 
@@ -221,6 +476,234 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
           </div>
         </div>,
         document.body
+      )}
+
+      {/* ── Modale détaillée de toutes les Créances ── */}
+      {showReceivablesModal && (
+        <Modal
+          open={showReceivablesModal}
+          onClose={() => setShowReceivablesModal(false)}
+          width={1120}
+          title={
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-red-500/15 text-red-500 flex items-center justify-center">
+                <WarningOutlined />
+              </span>
+              <div>
+                <div className="text-text-heading font-bold text-base leading-tight">
+                  Détail des Créances Clients (Factures à recouvrer)
+                </div>
+                <div className="text-[0.7rem] text-text-muted font-normal">
+                  Cliquez sur une ligne ou sur « Voir Facture » pour afficher l'intégralité de la facture et l'imprimer en PDF
+                </div>
+              </div>
+            </div>
+          }
+          footer={
+            <div className="flex items-center justify-between gap-3 flex-wrap w-full">
+              <span className="text-xs text-text-muted font-semibold">
+                {receivablesSummary.count} facture(s) affichée(s) · Reste total : <strong className="text-red-500">{formatPrice(receivablesSummary.totalDue)}</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <Button icon={<PrinterOutlined />} onClick={handlePrintReceivablesA4} disabled={filteredReceivables.length === 0}>
+                  Imprimer l'état A4
+                </Button>
+                <Button type="primary" onClick={() => setShowReceivablesModal(false)}>
+                  Fermer
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {/* Résumé chiffré */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/5 border border-black/10 dark:border-white/10">
+                <div className="text-[0.62rem] font-bold uppercase tracking-wider text-text-muted">Factures en créance</div>
+                <div className="text-lg font-black text-text-heading mt-0.5">{receivablesSummary.count}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/5 border border-black/10 dark:border-white/10">
+                <div className="text-[0.62rem] font-bold uppercase tracking-wider text-text-muted">Montant Total Facturé</div>
+                <div className="text-lg font-black text-text-heading mt-0.5">{formatPrice(receivablesSummary.totalInvoiced)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+                <div className="text-[0.62rem] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Déjà Encaissé</div>
+                <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">{formatPrice(receivablesSummary.totalPaid)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25">
+                <div className="text-[0.62rem] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">Reste à Recouvrer</div>
+                <div className="text-lg font-black text-red-600 dark:text-red-400 mt-0.5">{formatPrice(receivablesSummary.totalDue)}</div>
+              </div>
+            </div>
+
+            {/* Barre de recherche & filtre magasin */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative flex-1">
+                <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" />
+                <input
+                  type="text"
+                  value={receivablesSearch}
+                  onChange={e => setReceivablesSearch(e.target.value)}
+                  placeholder="Rechercher N° facture, caisse/caissier, client, téléphone ou article..."
+                  className="w-full bg-black/[0.04] dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl pl-10 pr-4 py-2 text-xs font-semibold text-text-heading focus:outline-none focus:border-primary/50"
+                />
+              </div>
+              <Select
+                value={receivablesStoreFilter}
+                onChange={setReceivablesStoreFilter}
+                className="min-w-[190px] h-9"
+                options={[
+                  { value: 'all', label: 'Tous les magasins' },
+                  ...stores.map(s => ({ value: String(s.id), label: s.name })),
+                ]}
+              />
+            </div>
+
+            {/* Tableau détaillé des créances */}
+            <div className="max-h-[58vh] overflow-auto custom-scrollbar rounded-xl border border-black/10 dark:border-white/10">
+              <table className="w-full min-w-[920px] text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-bg-secondary border-b border-black/10 dark:border-white/10">
+                  <tr>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted">N° Facture</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted">Date & Heure</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted">Caisse & Magasin</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted">Client</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted">Articles & Livraison</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted text-right">Total Facture</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted text-right">Déjà Payé</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-red-500 text-right">Reste Dû</th>
+                    <th className="px-3.5 py-3 text-[0.63rem] font-bold uppercase tracking-wider text-text-muted text-right">Facture</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/5 dark:divide-white/5">
+                  {filteredReceivables.map(sale => {
+                    const effDel = getEffectiveDeliveryStatus(sale);
+                    const paidAmount = Number(sale.amountPaid ?? Math.max(0, (sale.total || 0) - (sale.amountDue || 0)));
+                    return (
+                      <tr
+                        key={sale.id}
+                        onClick={() => setSelectedReceivableSaleId(sale.id)}
+                        className="hover:bg-primary/5 cursor-pointer transition-colors"
+                      >
+                        <td className="px-3.5 py-3 align-top">
+                          <div className="font-black text-primary text-[0.82rem]">
+                            {sale.invoiceNumber || `#${sale.id}`}
+                          </div>
+                          <div className="mt-1">
+                            {sale.paymentStatus === 'partial' ? (
+                              <Tag color="warning" className="m-0 text-[0.6rem] font-bold">Partiel</Tag>
+                            ) : (
+                              <Tag color="error" className="m-0 text-[0.6rem] font-bold">Impayé</Tag>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top whitespace-nowrap">
+                          <div className="font-bold text-text-heading">
+                            {new Date(sale.date).toLocaleDateString('fr-FR')}
+                          </div>
+                          <div className="text-[0.68rem] text-text-muted">
+                            {new Date(sale.date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top">
+                          <div className="font-bold text-text-heading flex items-center gap-1.5">
+                            <UserOutlined className="text-primary" style={{ fontSize: 11 }} />
+                            <span>{sale.cashier || 'Caissier inconnu'}</span>
+                            {sale.cashierCode && (
+                              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[0.6rem] font-black">
+                                Caisse {sale.cashierCode}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[0.68rem] text-text-muted flex items-center gap-1 mt-0.5">
+                            <ShopOutlined style={{ fontSize: 11 }} />
+                            <span>{sale.storeName}</span>
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top">
+                          <div className="font-bold text-text-heading">{sale.customerName || 'Client Passager'}</div>
+                          {sale.customerPhone && (
+                            <div className="text-[0.68rem] text-text-muted mt-0.5">{sale.customerPhone}</div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top max-w-[230px]">
+                          <div className="text-[0.7rem] text-text-secondary line-clamp-2" title={(sale.items || []).map(i => `${i.name} × ${i.quantity}`).join(', ')}>
+                            {(sale.items || []).map(i => `${i.name} (×${i.quantity})`).join(', ') || '—'}
+                          </div>
+                          <div className="mt-1">
+                            {effDel === 'delivered' ? (
+                              <Tag color="success" icon={<CheckCircleOutlined />} className="m-0 text-[0.6rem]">Livré</Tag>
+                            ) : effDel === 'partially_delivered' ? (
+                              <Tag color="warning" icon={<ClockCircleOutlined />} className="m-0 text-[0.6rem]">Livraison partielle</Tag>
+                            ) : (
+                              <Tag color="default" icon={<ClockCircleOutlined />} className="m-0 text-[0.6rem]">Non livré</Tag>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
+                          <div className="font-bold text-text-heading">{formatPrice(sale.total)}</div>
+                          {sale.discount > 0 && (
+                            <div className="text-[0.62rem] text-amber-600">Remise: -{formatPrice(sale.discount)}</div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
+                          <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatPrice(paidAmount)}</div>
+                          {sale.paymentMethod && (
+                            <div className="text-[0.62rem] text-text-muted">{sale.paymentMethod}</div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
+                          <span className="inline-block px-2 py-1 rounded-lg bg-red-500/10 font-black text-red-600 dark:text-red-400 text-[0.8rem]">
+                            {formatPrice(sale.amountDue)}
+                          </span>
+                        </td>
+
+                        <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
+                          <Button
+                            size="small"
+                            icon={<EyeOutlined />}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedReceivableSaleId(sale.id);
+                            }}
+                            className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white font-semibold"
+                          >
+                            Voir / PDF
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {filteredReceivables.length === 0 && (
+                    <tr>
+                      <td colSpan="9" className="py-14 text-center text-text-muted font-semibold">
+                        <FileTextOutlined style={{ fontSize: 28 }} className="opacity-30 block mx-auto mb-2" />
+                        Aucune facture en créance trouvée pour ces critères.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Vue complète & impression PDF d'une facture sélectionnée depuis les créances ── */}
+      {selectedReceivableSale && (
+        <ReceiptView
+          sale={selectedReceivableSale}
+          onClose={() => setSelectedReceivableSaleId(null)}
+          showDeliveryBreakdown={true}
+        />
       )}
     </div>
   );

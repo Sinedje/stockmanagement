@@ -1,11 +1,14 @@
 import { useT } from '../../i18n/I18nContext';
 import { Table } from '../ui';
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import { useAuth } from '../../context/AuthContext';
 import { useSales } from '../../hooks';
+import { getEffectiveDeliveryStatus } from '../../utils/businessRules';
+import ReceiptView from '../cashier/ReceiptView';
+import ReturnModal from '../cashier/ReturnModal';
 import SearchComponent from '../common/SearchComponent';
-import { CloseCircleOutlined, ExclamationCircleOutlined, HistoryOutlined } from '@ant-design/icons';
+import { CloseCircleOutlined, ExclamationCircleOutlined, EyeOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Popconfirm, Button, Tooltip, message } from 'antd';
 
 const SalesHistory = () => {
@@ -13,14 +16,27 @@ const SalesHistory = () => {
   const { currentUser } = useAuth();
   const { sales, cancelSale } = useSales();
   const [search, setSearch] = useState('');
-  const [expandedSale, setExpandedSale] = useState(null);
+  const [selectedSaleId, setSelectedSaleId] = useState(null);
+  const [returnSale, setReturnSale] = useState(null);
 
-  const filtered = sales.filter(s =>
-    s.cashier.toLowerCase().includes(search.toLowerCase()) ||
-    s.items.some(i => i.name.toLowerCase().includes(search.toLowerCase())) ||
-    String(s.id).includes(search) ||
-    (s.invoiceNumber && s.invoiceNumber.toLowerCase().includes(search.toLowerCase()))
+  const selectedSale = useMemo(
+    () => sales.find((s) => String(s.id) === String(selectedSaleId)) || null,
+    [sales, selectedSaleId]
   );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sales
+      .filter(s =>
+        !q ||
+        (s.cashier || '').toLowerCase().includes(q) ||
+        (s.customerName || '').toLowerCase().includes(q) ||
+        (s.items || []).some(i => (i.name || '').toLowerCase().includes(q)) ||
+        String(s.id).includes(q) ||
+        (s.invoiceNumber && s.invoiceNumber.toLowerCase().includes(q))
+      )
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+  }, [sales, search]);
 
   const handleCancel = (sale) => {
     cancelSale(sale.id);
@@ -28,94 +44,102 @@ const SalesHistory = () => {
   };
 
   const columns = [
-    { key: 'invoiceNumber', title: t('s.n_facture'), render: (val, row) => (
-      <div className="flex flex-col">
-        <span className="font-bold text-text-heading">{val || `#${row.id}`}</span>
-        {row.type === 'return' && <span className="text-[0.55rem] font-semibold text-orange-500 uppercase tracking-tighter">Retour sur {row.originalInvoiceNumber}</span>}
-      </div>
-    )},
+    {
+      key: 'invoiceNumber',
+      title: t('s.n_facture'),
+      render: (val, row) => (
+        <div className="flex flex-col">
+          <span className="font-bold text-primary">{val || `#${row.id}`}</span>
+          {row.type === 'return' && (
+            <span className="text-[0.55rem] font-semibold text-orange-500 uppercase tracking-tighter">
+              Retour sur {row.originalInvoiceNumber}
+            </span>
+          )}
+        </div>
+      ),
+    },
     { key: 'date', title: t('s.date'), render: (val) => new Date(val).toLocaleDateString('fr-FR') },
     { key: 'cashier', title: t('s.caissier'), render: (val) => <span className="font-medium text-text-secondary">{val}</span> },
-    { key: 'customer', title: t('s.client'), render: (_, row) => (
-      <div className="flex flex-col">
-        <span className="text-sm font-semibold text-text-heading">{row.customerName || 'Passager'}</span>
-        {row.customerPhone && <span className="text-[0.65rem] opacity-70">{row.customerPhone}</span>}
-      </div>
-    )},
+    {
+      key: 'customer',
+      title: t('s.client'),
+      render: (_, row) => (
+        <div className="flex flex-col">
+          <span className="text-sm font-semibold text-text-heading">{row.customerName || 'Passager'}</span>
+          {row.customerPhone && <span className="text-[0.65rem] opacity-70">{row.customerPhone}</span>}
+        </div>
+      ),
+    },
     { key: 'total', title: t('s.total'), render: (val) => <span className="font-black text-primary">{formatPrice(val)}</span> },
-    { key: 'status', title: t('s.statut'), render: (_, row) => {
-      if (row.status === 'cancelled') return <span className="badge badge-danger">{t('s.annulee')}</span>;
-      if (row.type === 'return') return <span className="badge bg-orange-500/10 text-orange-500 border border-orange-500/20">{t('s.retour')}</span>;
-      const val = row.deliveryStatus;
-      return (
-        <span className={`badge ${
-          val === 'delivered' ? 'badge-success' : 
-          val === 'partially_delivered' ? 'badge-warning' : 
-          'badge-info'
-        }`}>
-          {val === 'delivered' ? 'LIVRÉ' : val === 'partially_delivered' ? 'PARTIEL' : 'EN ATTENTE'}
-        </span>
-      );
-    }},
-    { 
-      key: 'actions', 
-      title: t('s.actions'), 
+    {
+      key: 'status',
+      title: t('s.statut'),
       render: (_, row) => {
-        const isManager = currentUser?.role === 'manager';
+        if (row.status === 'cancelled') return <span className="badge badge-danger">{t('s.annulee')}</span>;
+        if (row.type === 'return') return <span className="badge bg-orange-500/10 text-orange-500 border border-orange-500/20">{t('s.retour')}</span>;
+        const val = getEffectiveDeliveryStatus(row);
+        return (
+          <span className={`badge ${
+            val === 'delivered' ? 'badge-success' :
+            val === 'partially_delivered' ? 'badge-warning' :
+            'badge-info'
+          }`}>
+            {val === 'delivered' ? 'LIVRÉ' : val === 'partially_delivered' ? 'PARTIEL' : 'EN ATTENTE'}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      title: t('s.actions'),
+      align: 'right',
+      render: (_, row) => {
+        const isManagerOrAdmin = ['manager', 'ceo', 'admin'].includes(currentUser?.role);
         const isOwnSale = row.cashier === currentUser?.name;
-        const canCancel = (isManager || isOwnSale) && row.status !== 'cancelled' && row.type !== 'return';
-
-        if (!canCancel) return null;
+        const canCancel = (isManagerOrAdmin || isOwnSale) && row.status !== 'cancelled' && row.type !== 'return';
 
         return (
-          <Popconfirm
-            title={t('s.annuler_cette_facture')}
-            description={t('s.le_stock_sera_restaure_et_la_vente_sera_marq')}
-            onConfirm={() => handleCancel(row)}
-            okText={t('s.oui_annuler')}
-            cancelText={t('s.non')}
-            icon={<ExclamationCircleOutlined style={{ color: 'red' }} />}
-          >
-            <Tooltip title={t('s.annuler_la_vente')}>
-              <Button type="text" danger icon={<CloseCircleOutlined style={{ fontSize: 18 }} />} className="hover:scale-110 transition-transform" />
-            </Tooltip>
-          </Popconfirm>
+          <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <Button
+              size="small"
+              icon={<EyeOutlined style={{ fontSize: 14 }} />}
+              onClick={() => setSelectedSaleId(row.id)}
+              className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white font-semibold"
+              title={t('s.voir_la_facture')}
+            >
+              Voir / PDF
+            </Button>
+            {canCancel && (
+              <>
+                <Tooltip title="Retourner / Échanger des articles">
+                  <Button
+                    size="small"
+                    icon={<ReloadOutlined style={{ fontSize: 14 }} />}
+                    onClick={() => setReturnSale(row)}
+                    className="bg-orange-500/10 text-orange-500 border-none hover:bg-orange-500 hover:text-white font-semibold"
+                  >
+                    Échanger
+                  </Button>
+                </Tooltip>
+                <Popconfirm
+                  title={t('s.annuler_cette_facture')}
+                  description={t('s.le_stock_sera_restaure_et_la_vente_sera_marq')}
+                  onConfirm={() => handleCancel(row)}
+                  okText={t('s.oui_annuler')}
+                  cancelText={t('s.non')}
+                  icon={<ExclamationCircleOutlined style={{ color: 'red' }} />}
+                >
+                  <Tooltip title={t('s.annuler_la_vente')}>
+                    <Button type="text" danger icon={<CloseCircleOutlined style={{ fontSize: 18 }} />} className="hover:scale-110 transition-transform" />
+                  </Tooltip>
+                </Popconfirm>
+              </>
+            )}
+          </div>
         );
-      }
-    }
+      },
+    },
   ];
-
-  const renderExpanded = (sale) => (
-    <div className="p-6 bg-black/5 dark:bg-black/20 rounded-xl mx-4 mb-4 border border-black/5 dark:border-white/5 animate-fade-in">
-      <div className="text-[0.7rem] font-bold text-text-muted uppercase tracking-widest mb-4">{t('s.details_de_la_transaction')}</div>
-      <table className="w-full text-left">
-        <thead>
-          <tr className="border-b border-black/5 dark:border-white/5">
-            {['Produit', 'Qté', 'Prix Unit.', 'Sous-total'].map(h => (
-              <th key={h} className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest pb-3 px-2">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sale.items.map((item, idx) => (
-            <tr key={idx} className="border-b border-black/5 dark:border-white/5 last:border-0 group">
-              <td className="py-3 px-2 text-[0.85rem] font-semibold text-text-heading group-hover:text-primary transition-colors">
-                <div className="flex items-center gap-2">
-                  <span className={item.isDelivered ? "text-green-500" : "text-orange-500"}>
-                    {item.isDelivered ? "✓" : "○"}
-                  </span>
-                  {item.name}
-                </div>
-              </td>
-              <td className="py-3 px-2 text-[0.85rem] text-text-secondary">{item.quantity}</td>
-              <td className="py-3 px-2 text-[0.85rem] text-text-secondary">{formatPrice(item.price)}</td>
-              <td className="py-3 px-2 text-[0.85rem] font-semibold text-primary">{formatPrice(item.price * item.quantity)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -133,14 +157,27 @@ const SalesHistory = () => {
         <Table
           columns={columns}
           data={filtered}
-          onRowClick={(row) => setExpandedSale(expandedSale === row.id ? null : row.id)}
-          expandedRowId={expandedSale}
-          renderExpandedRow={renderExpanded}
+          onRowClick={(row) => setSelectedSaleId(row.id)}
           emptyIcon={HistoryOutlined}
           emptyTitle={t('s.aucune_vente_trouvee')}
           emptyDescription={t('s.aucune_vente_ne_correspond_a_votre_recherche')}
         />
       </div>
+
+      {selectedSale && (
+        <ReceiptView
+          sale={selectedSale}
+          onClose={() => setSelectedSaleId(null)}
+          showDeliveryBreakdown={true}
+        />
+      )}
+
+      {returnSale && (
+        <ReturnModal
+          sale={returnSale}
+          onClose={() => setReturnSale(null)}
+        />
+      )}
     </div>
   );
 };

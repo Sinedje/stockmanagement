@@ -54,3 +54,7 @@ export const createMember = ({ name, username, password, role, storeId }) =>
 /** Attribue un nouveau mot de passe à un employé. */
 export const setMemberPassword = (profileId, password) =>
   call('set_password', { profileId, password });
+
+/** Met à jour le profil (nom, rôle, magasin, statut actif) d'un employé. */
+export const updateMemberProfile = (profileId, patch = {}) =>
+  call('update', { profileId, ...patch });

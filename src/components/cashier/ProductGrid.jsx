@@ -94,8 +94,8 @@ const ProductGrid = () => {
           >
             {/* Image Produit */}
             <div className="w-full h-28 rounded-xl overflow-hidden bg-black/10 dark:bg-white/5 border border-white/5 mb-2 flex items-center justify-center">
-              {product.image ? (
-                <img src={product.image} alt={product.designation || product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+              {(product.image || product.image_path) ? (
+                <img src={product.image || product.image_path} alt={product.designation || product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
               ) : (
                 <div className="text-text-muted opacity-20 font-semibold text-xs uppercase">{t('s.pas_d_image')}</div>
               )}
