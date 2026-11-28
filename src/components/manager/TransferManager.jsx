@@ -282,7 +282,26 @@ const TransferManager = ({ scopedToUserStore = false }) => {
     {
       key: 'reference',
       title: t('s.reference'),
-      render: (val) => <span className="font-bold text-text-heading">{val}</span>,
+      render: (val, record) => {
+        const isClientReturn = /\[retour client\]/i.test(String(record?.notes || ''));
+        return (
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-bold text-text-heading">{val}</span>
+              {isClientReturn && (
+                <Tag color="orange" className="m-0 text-[0.6rem] font-bold px-1.5 py-0 leading-tight">
+                  Retour Client
+                </Tag>
+              )}
+            </div>
+            {record?.notes && (
+              <span className="text-[0.65rem] text-text-muted truncate max-w-[220px]" title={record.notes}>
+                {record.notes}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'date',

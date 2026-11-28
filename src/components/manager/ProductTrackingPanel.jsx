@@ -184,6 +184,7 @@ const ProductTrackingPanel = () => {
 
         // Sortie du magasin expéditeur
         if (fromId) {
+          const isRetTrf = /\[retour client\]/i.test(String(trf.notes || ''));
           events.push({
             id: `trf-out-${trf.id}-${fromId}`,
             date: trf.date || trf.createdAt,
@@ -191,17 +192,18 @@ const ProductTrackingPanel = () => {
             storeName: fromName,
             direction: 'out',
             categoryType: 'transfer_out',
-            typeLabel: 'Transfert envoyé',
+            typeLabel: isRetTrf ? 'Transfert auto (Retour)' : 'Transfert envoyé',
             reference: trf.reference || 'TRF',
             quantity: -qty,
             unitAmount: unitCost,
             actor: trf.initiatedBy || '—',
-            details: `Vers ${toName} (${trf.status === 'completed' ? 'Réceptionné' : 'En transit'})`,
+            details: `Vers ${toName} (${trf.status === 'completed' ? 'Réceptionné' : 'En transit'})${trf.notes ? ` • ${trf.notes}` : ''}`,
           });
         }
 
         // Entrée dans le magasin destinataire (dès réception validée)
         if (toId && trf.status === 'completed') {
+          const isRetTrf = /\[retour client\]/i.test(String(trf.notes || ''));
           events.push({
             id: `trf-in-${trf.id}-${toId}`,
             date: trf.receivedDate || trf.updatedAt || trf.date,
@@ -209,12 +211,12 @@ const ProductTrackingPanel = () => {
             storeName: toName,
             direction: 'in',
             categoryType: 'transfer_in',
-            typeLabel: 'Transfert reçu',
+            typeLabel: isRetTrf ? 'Transfert reçu (Retour)' : 'Transfert reçu',
             reference: trf.reference || 'TRF',
             quantity: qty,
             unitAmount: unitCost,
             actor: trf.receivedBy || trf.initiatedBy || '—',
-            details: `Reçu depuis ${fromName}`,
+            details: `Reçu depuis ${fromName}${trf.notes ? ` • ${trf.notes}` : ''}`,
           });
         }
       }
@@ -911,11 +913,10 @@ const ProductTrackingPanel = () => {
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
                             <span
-                              className={`inline-flex items-center gap-1 font-black text-sm tabular-nums px-2.5 py-0.5 rounded-full ${
-                                ev.quantity > 0
-                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                  : 'bg-red-500/15 text-red-500'
-                              }`}
+                              className={`inline-flex items-center gap-1 font-black text-sm tabular-nums px-2.5 py-0.5 rounded-full ${ev.quantity > 0
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : 'bg-red-500/15 text-red-500'
+                                }`}
                             >
                               {ev.quantity > 0 ? <ArrowUpOutlined style={{ fontSize: 11 }} /> : <ArrowDownOutlined style={{ fontSize: 11 }} />}
                               {ev.quantity > 0 ? `+${ev.quantity}` : ev.quantity}

@@ -67,6 +67,7 @@ const useSales = () => {
     refreshProducts,
     refreshSales,
     refreshCustomers,
+    refreshTransfers,
     currentUser,
     activeStoreId,
   } = useStore();
@@ -170,6 +171,7 @@ const useSales = () => {
       mode: options.mode || 'exchange_credit',
       customerName: options.customerName || originalSale?.customerName || '',
       customerPhone: options.customerPhone || originalSale?.customerPhone || '',
+      overrideTotal: options.overrideTotal,
       cashier: currentUser?.name || originalSale?.cashier || 'Inconnu',
       storeId: activeStoreId || originalSale?.storeId,
     };
@@ -180,6 +182,7 @@ const useSales = () => {
           refreshProducts(),
           refreshSales(),
           refreshCustomers ? refreshCustomers() : Promise.resolve(),
+          refreshTransfers ? refreshTransfers() : Promise.resolve(),
         ]);
         return res;
       }
@@ -189,7 +192,7 @@ const useSales = () => {
       setError(err.message);
       throw err;
     }
-  }, [storeProcessReturn, currentUser, activeStoreId, refreshProducts, refreshSales, refreshCustomers]);
+  }, [storeProcessReturn, currentUser, activeStoreId, refreshProducts, refreshSales, refreshCustomers, refreshTransfers]);
 
   const deliverSale = useCallback(async (saleId, storeId) => {
     setError(null);

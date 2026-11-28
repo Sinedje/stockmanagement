@@ -1839,43 +1839,130 @@ export const StoreProvider = ({ children }) => {
     if (!itemsToReturn || itemsToReturn.length === 0) return null;
 
     const mode = options.mode || 'exchange_credit';
-    const returnTotal = itemsToReturn.reduce((s, i) => s + Number(i.price || 0) * Math.abs(Number(i.quantity || 0)), 0);
+    const computedTotal = itemsToReturn.reduce(
+      (s, i) => s + Number(i.returnUnitPrice ?? i.price ?? 0) * Math.abs(Number(i.quantity || 0)),
+      0
+    );
+    const returnTotal = (options.overrideTotal !== undefined && options.overrideTotal !== null && Number.isFinite(Number(options.overrideTotal)))
+      ? Math.max(0, Math.round(Number(options.overrideTotal) * 100) / 100)
+      : computedTotal;
     const suffix = String(Date.now()).slice(-4);
+    const nowIso = new Date().toISOString();
+    const returnRef = `RET-${originalSale.invoiceNumber}-${suffix}`;
 
     const returnEntry = {
       id: `ret-${Date.now()}`,
       type: 'return',
       originalInvoiceNumber: originalSale.invoiceNumber,
-      date: new Date().toISOString(),
-      items: itemsToReturn.map(i => ({ ...i, quantity: -Math.abs(Number(i.quantity || 0)) })),
-      itemsTotal: -returnTotal,
+      date: nowIso,
+      items: itemsToReturn.map(i => ({
+        ...i,
+        storeId: i.originStoreId || i.storeId || originalSale?.storeId,
+        price: Number(i.returnUnitPrice ?? i.price ?? 0),
+        quantity: -Math.abs(Number(i.quantity || 0)),
+      })),
+      itemsTotal: -computedTotal,
       total: -returnTotal,
       paymentMethod: mode === 'exchange_credit' ? 'Avoir Échange' : 'Remboursement Espèces',
       cashier: currentUser?.name || 'Inconnu',
-      invoiceNumber: `RET-${originalSale.invoiceNumber}-${suffix}`,
+      invoiceNumber: returnRef,
       customerName: options.customerName || originalSale.customerName,
       storeId: activeStoreId,
       status: 'completed',
     };
 
-    // Restaurer les stocks (Théorique toujours ; Physique uniquement pour la part déjà sortie)
     const returnedMap = getSaleReturnedQuantitiesMap(originalSale, allSales);
-    setAllProducts(prev => prev.map(p => {
-      const returnedItem = itemsToReturn.find(i => String(i.productId) === String(p.id));
-      if (returnedItem && !p.isNonInventory) {
+    const localAutoTrfGroups = new Map();
+
+    setAllProducts(prev => {
+      const next = [...prev];
+      for (const returnedItem of itemsToReturn) {
+        const idx = next.findIndex(p => String(p.id) === String(returnedItem.productId));
+        if (idx === -1 || next[idx].isNonInventory) continue;
+        const prod = next[idx];
         const qty = Math.abs(Number(returnedItem.quantity || 0));
-        const origLine = (originalSale?.items || []).find(li => String(li.productId) === String(p.id)) || returnedItem;
+        const origLine = (originalSale?.items || []).find(li => String(li.productId) === String(prod.id)) || returnedItem;
         const metrics = getItemDeliveryMetrics(origLine, originalSale, returnedMap);
         const fromUndelivered = Math.min(qty, metrics.undeliveredReturnable);
         const fromDelivered = Math.max(0, qty - fromUndelivered);
-        return {
-          ...p,
-          stock: Number(p.stock || 0) + qty,
-          physicalStock: Number(p.physicalStock ?? p.stock ?? 0) + fromDelivered,
-        };
+
+        const originStoreId = returnedItem.originStoreId || origLine.storeId || prod.storeId || originalSale?.storeId;
+        const chosenReturnStoreId = returnedItem.returnStoreId || originStoreId;
+        const isCrossStore = fromDelivered > 0 && originStoreId && chosenReturnStoreId && String(chosenReturnStoreId) !== String(originStoreId);
+
+        if (!isCrossStore) {
+          next[idx] = {
+            ...prod,
+            stock: Number(prod.stock || 0) + qty,
+            physicalStock: Number(prod.physicalStock ?? prod.stock ?? 0) + fromDelivered,
+          };
+        } else {
+          if (fromUndelivered > 0) {
+            next[idx] = {
+              ...prod,
+              stock: Number(prod.stock || 0) + fromUndelivered,
+            };
+          }
+          const destIdx = next.findIndex(
+            p =>
+              String(p.storeId) === String(chosenReturnStoreId) &&
+              String(p.name || '').trim().toLowerCase() === String(prod.name || '').trim().toLowerCase()
+          );
+          if (destIdx !== -1) {
+            next[destIdx] = {
+              ...next[destIdx],
+              stock: Number(next[destIdx].stock || 0) + fromDelivered,
+              physicalStock: Number(next[destIdx].physicalStock ?? next[destIdx].stock ?? 0) + fromDelivered,
+            };
+          } else {
+            next.push({
+              ...prod,
+              id: `ret-prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              storeId: chosenReturnStoreId,
+              stock: fromDelivered,
+              physicalStock: fromDelivered,
+            });
+          }
+
+          const pairKey = `${originStoreId}:::${chosenReturnStoreId}`;
+          if (!localAutoTrfGroups.has(pairKey)) {
+            localAutoTrfGroups.set(pairKey, { fromStoreId: originStoreId, toStoreId: chosenReturnStoreId, items: [] });
+          }
+          localAutoTrfGroups.get(pairKey).items.push({
+            productId: prod.id,
+            name: prod.name,
+            quantity: fromDelivered,
+            unitCost: Number(prod.cost || 0),
+            unitPrice: Number(prod.price || 0),
+          });
+        }
       }
-      return p;
-    }));
+      return next;
+    });
+
+    if (localAutoTrfGroups.size > 0) {
+      setTransfers(prev => {
+        let count = prev.length;
+        const added = [];
+        for (const grp of localAutoTrfGroups.values()) {
+          count += 1;
+          added.push({
+            id: `trf-ret-${Date.now()}-${count}`,
+            reference: `TRF-${String(count).padStart(4, '0')}`,
+            date: nowIso,
+            fromStoreId: grp.fromStoreId,
+            toStoreId: grp.toStoreId,
+            status: 'completed',
+            items: grp.items,
+            initiatedBy: currentUser?.name || 'Inconnu',
+            receivedBy: currentUser?.name || 'Inconnu',
+            receivedDate: nowIso,
+            notes: `[Retour Client] Retour ${returnRef} sur facture #${originalSale?.invoiceNumber || ''}`,
+          });
+        }
+        return [...added, ...prev];
+      });
+    }
 
     setAllSales(prev => [returnEntry, ...prev]);
     return returnEntry;

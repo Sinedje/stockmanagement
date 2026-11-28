@@ -1805,9 +1805,19 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
   const mode = options.mode || 'exchange_credit';
   const cashier = options.cashier || originalSale?.cashier || 'Inconnu';
   const storeId = options.storeId || originalSale?.storeId;
-  const returnTotal = Math.round(
-    itemsToReturn.reduce((sum, it) => sum + Number(it.price || 0) * Math.abs(Number(it.quantity || 0)), 0) * 100
+  const computedLinesTotal = Math.round(
+    itemsToReturn.reduce(
+      (sum, it) => sum + Number(it.returnUnitPrice ?? it.price ?? 0) * Math.abs(Number(it.quantity || 0)),
+      0
+    ) * 100
   ) / 100;
+  const returnTotal = (options.overrideTotal !== undefined && options.overrideTotal !== null && Number.isFinite(Number(options.overrideTotal)))
+    ? Math.max(0, Math.round(Number(options.overrideTotal) * 100) / 100)
+    : computedLinesTotal;
+
+  const suffix = String(Date.now()).slice(-4);
+  const returnRef = `RET-${originalSale?.invoiceNumber || 'FACT'}-${suffix}`;
+  const nowIso = new Date().toISOString();
 
   // 1. Lire l'état réel des lignes de la facture d'origine et des retours précédents
   let origItemsDb = [];
@@ -1839,9 +1849,15 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
     }
   }
 
+  // Groupes de transferts automatiques déjà réceptionnés : clé = `${originStoreId}:::${returnStoreId}`
+  const autoTransferGroups = new Map();
+
   // Réintégrer les stocks en magasin pour chaque article retourné :
-  // - Partie non encore livrée au client -> +stock théorique uniquement (+0 sur physical_stock)
-  // - Partie déjà livrée et ramenée physiquement -> +stock théorique ET +physical_stock
+  // - Partie non encore livrée (`fromUndelivered`) -> +stock théorique uniquement dans le magasin d'origine (`+0` sur physical_stock)
+  // - Partie déjà livrée et ramenée physiquement (`fromDelivered`) :
+  //     • même magasin -> +stock théorique ET +physical_stock dans le magasin d'origine
+  //     • autre magasin choisi (`returnStoreId !== originStoreId`) -> +stock théorique ET +physical_stock dans `returnStoreId`
+  //       + génération automatique d'un Bon de Transfert déjà réceptionné (`TRF-...`) de `originStoreId` vers `returnStoreId` au prix d'achat
   for (const item of itemsToReturn) {
     const pid = item.productId || item.product_id;
     const qty = Math.abs(Number(item.quantity || 0));
@@ -1849,7 +1865,7 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
 
     const { data: prod } = await supabase
       .from('products')
-      .select('id, stock, physical_stock, is_non_inventory')
+      .select('*')
       .eq('id', pid)
       .maybeSingle();
 
@@ -1867,20 +1883,153 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
       const fromUndelivered = Math.min(qty, undeliveredRemaining);
       const fromDelivered = Math.max(0, qty - fromUndelivered);
 
-      await supabase
-        .from('products')
-        .update({
-          stock: Number(prod.stock || 0) + qty,
-          physical_stock: Number(prod.physical_stock ?? prod.stock ?? 0) + fromDelivered,
-          updated_at: new Date().toISOString(),
+      const originStoreId = dbLine?.store_id || prod.store_id || item.originStoreId || item.storeId || originalSale?.storeId;
+      const chosenReturnStoreId = item.returnStoreId || originStoreId;
+      const isCrossStore = fromDelivered > 0 && originStoreId && chosenReturnStoreId && String(chosenReturnStoreId) !== String(originStoreId);
+
+      if (!isCrossStore) {
+        // Retour dans le magasin d'origine (ou annulation de non-livré)
+        await supabase
+          .from('products')
+          .update({
+            stock: Number(prod.stock || 0) + qty,
+            physical_stock: Number(prod.physical_stock ?? prod.stock ?? 0) + fromDelivered,
+            updated_at: nowIso,
+          })
+          .eq('id', prod.id);
+      } else {
+        // 1) S'il y avait aussi une partie non livrée sur cette ligne, réintégrer uniquement son stock théorique au magasin d'origine
+        if (fromUndelivered > 0) {
+          await supabase
+            .from('products')
+            .update({
+              stock: Number(prod.stock || 0) + fromUndelivered,
+              updated_at: nowIso,
+            })
+            .eq('id', prod.id);
+        }
+
+        // 2) Ajouter la partie ramenée physiquement (`fromDelivered`) dans le magasin de retour choisi (`chosenReturnStoreId`)
+        const { data: destMatches } = await supabase
+          .from('products')
+          .select('*')
+          .eq('store_id', chosenReturnStoreId)
+          .ilike('name', prod.name)
+          .limit(1);
+        const destProd = destMatches?.[0] || null;
+
+        if (destProd) {
+          await supabase
+            .from('products')
+            .update({
+              stock: Number(destProd.stock || 0) + fromDelivered,
+              physical_stock: Number(destProd.physical_stock ?? destProd.stock ?? 0) + fromDelivered,
+              updated_at: nowIso,
+            })
+            .eq('id', destProd.id);
+        } else {
+          await supabase
+            .from('products')
+            .insert({
+              company_id: companyId,
+              store_id: chosenReturnStoreId,
+              name: prod.name,
+              designation: prod.designation || prod.name,
+              category: prod.category || '',
+              price: Number(prod.price || 0),
+              cost: Number(prod.cost || 0),
+              stock: fromDelivered,
+              physical_stock: fromDelivered,
+              min_stock: Number(prod.min_stock || 0),
+              image_path: prod.image_path || null,
+              supplier: prod.supplier || '',
+              is_non_inventory: false,
+            });
+        }
+
+        // 3) Préparer le Bon de Transfert automatique déjà réceptionné (`originStoreId -> chosenReturnStoreId`) au prix d'achat
+        const pairKey = `${originStoreId}:::${chosenReturnStoreId}`;
+        if (!autoTransferGroups.has(pairKey)) {
+          autoTransferGroups.set(pairKey, {
+            fromStoreId: originStoreId,
+            toStoreId: chosenReturnStoreId,
+            items: [],
+          });
+        }
+        autoTransferGroups.get(pairKey).items.push({
+          productId: prod.id,
+          name: prod.name,
+          quantity: fromDelivered,
+          unitCost: Number(prod.cost || 0),
+          unitPrice: Number(prod.price || 0),
+        });
+      }
+    }
+  }
+
+  // Générer les Bons de Transfert automatiques déjà réceptionnés (`TRF-XXXX`) pour chaque paire de magasins
+  const createdAutoTransfers = [];
+  if (autoTransferGroups.size > 0) {
+    let maxTrfNum = 0;
+    const { data: existingTrfs } = await supabase.from('transfers').select('reference');
+    (existingTrfs || []).forEach(row => {
+      const m = String(row.reference || '').trim().match(/^TRF-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxTrfNum) maxTrfNum = n;
+      }
+    });
+
+    for (const grp of autoTransferGroups.values()) {
+      maxTrfNum += 1;
+      const trfRef = `TRF-${String(maxTrfNum).padStart(4, '0')}`;
+      const trfNotes = `[Retour Client] Retour ${returnRef} sur facture #${originalSale?.invoiceNumber || ''}`;
+
+      const { data: savedTrf, error: trfErr } = await supabase
+        .from('transfers')
+        .insert({
+          company_id: companyId,
+          reference: trfRef,
+          from_store_id: grp.fromStoreId,
+          to_store_id: grp.toStoreId,
+          status: 'completed',
+          initiated_by: cashier,
+          received_by: cashier,
+          received_date: nowIso,
+          notes: trfNotes,
+          date: nowIso,
         })
-        .eq('id', prod.id);
+        .select()
+        .single();
+
+      if (!trfErr && savedTrf?.id) {
+        const richItems = grp.items.map(ti => ({
+          transfer_id: savedTrf.id,
+          product_id: ti.productId,
+          name: ti.name,
+          quantity: ti.quantity,
+          unit_cost: ti.unitCost,
+          unit_price: ti.unitPrice,
+        }));
+
+        const { error: richErr } = await supabase.from('transfer_items').insert(richItems);
+        if (richErr) {
+          // Repli si les colonnes unit_cost / unit_price (migration 0018) n'existent pas encore en base
+          await supabase.from('transfer_items').insert(
+            grp.items.map(ti => ({
+              transfer_id: savedTrf.id,
+              product_id: ti.productId,
+              name: ti.name,
+              quantity: ti.quantity,
+            }))
+          );
+        }
+        createdAutoTransfers.push({ ...camelize(savedTrf), items: grp.items });
+      }
     }
   }
 
   // 2. Créer l'écriture de retour dans `sales` (numéro unique `RET-...`)
-  const suffix = String(Date.now()).slice(-4);
-  const returnRef = `RET-${originalSale?.invoiceNumber || 'FACT'}-${suffix}`;
   const { data: retSale, error: retErr } = await supabase
     .from('sales')
     .insert({
@@ -1888,9 +2037,9 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
       store_id: storeId,
       customer_id: originalSale?.customerId || null,
       invoice_number: returnRef,
-      date: new Date().toISOString(),
+      date: nowIso,
       total: -returnTotal,
-      items_total: -returnTotal,
+      items_total: -computedLinesTotal,
       payment_method: mode === 'exchange_credit' ? 'Avoir Échange' : 'Remboursement Espèces',
       cashier,
       customer_name: options.customerName || originalSale?.customerName || '',
@@ -1909,16 +2058,22 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
   if (retErr) throw new Error(retErr.message);
 
   if (retSale?.id) {
-    const retItems = itemsToReturn.map(it => ({
-      sale_id: retSale.id,
-      product_id: it.productId || it.product_id || null,
-      store_id: it.storeId || storeId || null,
-      name: it.name || '',
-      price: Number(it.price || 0),
-      quantity: -Math.abs(Number(it.quantity || 0)),
-      is_delivered: true,
-      quantity_delivered: -Math.abs(Number(it.quantity || 0)),
-    }));
+    const retItems = itemsToReturn.map(it => {
+      const pid = it.productId || it.product_id || null;
+      const dbLine = origItemsDb.find(li => String(li.product_id) === String(pid));
+      // Conserver le store_id d'origine sur sale_items pour équilibrer le suivi du magasin d'origine face au transfert automatique
+      const origSid = dbLine?.store_id || it.originStoreId || it.storeId || originalSale?.storeId || storeId || null;
+      return {
+        sale_id: retSale.id,
+        product_id: pid,
+        store_id: origSid,
+        name: it.name || '',
+        price: Number(it.returnUnitPrice ?? it.price ?? 0),
+        quantity: -Math.abs(Number(it.quantity || 0)),
+        is_delivered: true,
+        quantity_delivered: -Math.abs(Number(it.quantity || 0)),
+      };
+    });
     await supabase.from('sale_items').insert(retItems);
   }
 
@@ -2036,6 +2191,7 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
     creditTxn,
     refundTxn,
     returnTotal,
+    autoTransfers: createdAutoTransfers,
     mode,
   };
 };
