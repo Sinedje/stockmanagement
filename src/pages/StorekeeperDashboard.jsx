@@ -1,4 +1,5 @@
 import { useSectionRoute } from '../routes/sections';
+import NotificationsPanel from '../notifications/NotificationsPanel';
 import { useT } from '../i18n/I18nContext';
 import React from 'react';
 import DashboardLayout from '../components/layouts/DashboardLayout';
@@ -24,7 +25,7 @@ const sidebarItems = [
 ];
 
 // Sections adressables pour ce rôle : une URL hors de cette liste retombe sur l'accueil.
-const SECTIONS = sidebarItems.flatMap(n => n.children ? n.children.map(c => c.id) : [n.id]);
+const SECTIONS = sidebarItems.flatMap(n => n.children ? n.children.map(c => c.id) : [n.id]).concat('notifications');
 
 const StorekeeperDashboard = () => {
   const t = useT();
@@ -48,6 +49,7 @@ const StorekeeperDashboard = () => {
   };
   
   const subtitles = { 
+    notifications: t('s.tout_ce_qui_vous_concerne'),
     deliveries: t('s.valider_la_sortie_physique_des_marchandises'), 
     releases: 'Consulter et imprimer les bons de sortie des marchandises de votre magasin',
     invoices: 'Consulter l\'historique des ventes de votre magasin',
@@ -76,6 +78,7 @@ const StorekeeperDashboard = () => {
       {activeTab === 'inventory' && <ProductList />}
       {activeTab === 'transfers' && <TransferManager scopedToUserStore={true} />}
       {activeTab === 'breakage' && <BreakagePanel scopedToUserStore={true} />}
+      {activeTab === 'notifications' && <NotificationsPanel />}
     </DashboardLayout>
   );
 };

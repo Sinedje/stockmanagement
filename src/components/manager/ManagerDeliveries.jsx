@@ -2,7 +2,6 @@ import { useT } from '../../i18n/I18nContext';
 import { Table } from '../ui';
 import Modal from '../common/Modal';
 import React, { useState, useMemo } from 'react';
-import { formatPrice } from '../../context/StoreContext';
 import { useSales, useStores, useSettings } from '../../hooks';
 import { getSaleReturnedQuantitiesMap, getItemDeliveryMetrics } from '../../utils/businessRules';
 import {

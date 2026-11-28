@@ -1,4 +1,5 @@
 import { useSectionRoute } from '../routes/sections';
+import NotificationsPanel from '../notifications/NotificationsPanel';
 import React from 'react';
 import DashboardLayout from '../components/layouts/DashboardLayout';
 import DashboardHome from '../components/manager/DashboardHome';
@@ -20,7 +21,6 @@ import PendingInvoicesPanel from '../components/manager/PendingInvoicesPanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
 import ProductTrackingPanel from '../components/manager/ProductTrackingPanel';
 import { AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SettingOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
-import { useAuth } from '../context/AuthContext';
 import { useT } from '../i18n/I18nContext';
 import { useStores, useProducts } from '../hooks';
 
@@ -86,12 +86,11 @@ const sidebarItems = [
 const availableTabs = sidebarItems.flatMap(node => node.children ? node.children.map(c => c.id) : [node.id]);
 
 // Sections adressables pour ce rôle : une URL hors de cette liste retombe sur l'accueil.
-const SECTIONS = availableTabs;
+const SECTIONS = [...availableTabs, 'notifications'];
 
 const ManagerDashboard = () => {
   const t = useT();
-  const { logout } = useAuth();
-  const { activeStore, activeStoreId, transfers } = useStores();
+  const { activeStoreId, transfers } = useStores();
   const { lowStockProducts } = useProducts();
   const [activeTab, setActiveTab] = useSectionRoute(SECTIONS, 'dashboard');
 
@@ -128,6 +127,7 @@ const ManagerDashboard = () => {
     cashiers: t('s.gestion_du_personnel_2'),
   };
   const subtitles = { 
+    notifications: t('s.tout_ce_qui_vous_concerne'),
     dashboard: 'Vue d\'ensemble de votre activité', 
     strategic: t('s.performances_globales_stocks_et_analyse_du_c'),
     inventory: t('s.effectuer_un_comptage_physique_et_ajuster_le'), 
@@ -174,6 +174,7 @@ const ManagerDashboard = () => {
       {activeTab === 'transfers' && <TransferManager />}
       {activeTab === 'stores' && <StoresPanel />}
       {activeTab === 'cashiers' && <CashiersPanel />}
+      {activeTab === 'notifications' && <NotificationsPanel />}
     </DashboardLayout>
   );
 };

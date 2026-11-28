@@ -1062,7 +1062,6 @@ export const StoreProvider = ({ children }) => {
     const sale = {
       id: allSales.length + 1,
       date: new Date().toISOString(),
-      items: [...cart],
       total: cartTotal,
       paymentMethod,
       cashier: currentUser?.name || 'Inconnu',

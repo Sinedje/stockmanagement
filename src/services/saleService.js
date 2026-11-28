@@ -170,6 +170,9 @@ export const fetchCashReports = async () => {
 };
 
 export const initCashFund = async (payload) => {
+  // Le fonds de caisse initial est propre au poste et vit dans le navigateur :
+  // aucune table ne le porte, il n'y a donc rien à écrire côté Supabase.
+  if (await hasSupabaseSession()) return payload;
   if (import.meta.env.VITE_API_URL) {
     const response = await api.post('/cash/init', payload);
     return response.data;
