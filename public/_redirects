@@ -1,0 +1,8 @@
+# Application monopage : toutes les adresses (/login, /companies, /<lien
+# d'entreprise>, /mentions-legales…) sont résolues par le routeur React dans
+# le navigateur. Sans cette règle, Netlify cherche un fichier à ce chemin et
+# répond 404 dès qu'on recharge une page ou qu'on ouvre un lien direct.
+#
+# Les fichiers réels (assets, sw.js, manifeste, icônes) restent servis en
+# priorité : une réécriture sans « ! » ne masque jamais un fichier existant.
+/*    /index.html    200
