@@ -23,7 +23,13 @@ dist-ssr
 *.sln
 *.sw?
 
-# Surcharges locales (clés, base de dev) — jamais commitées
+# Surcharges locales (clés, base de dev) — jamais commitées.
+# `.env` contenait la clé de service Supabase : dépublié. Seules les valeurs
+# publiques restent suivies, dans .env.production ; .env.example sert de modèle.
+.env
+.env.*
+!.env.example
+!.env.production
 .env.local
 server/.env.local
 # Contenait l'URI Mongo de production et le JWT_SECRET : dépublié.
