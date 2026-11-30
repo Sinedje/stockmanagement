@@ -38,6 +38,8 @@ const Login = ({ company = null }) => {
     setError('');
     setLoading(true);
     try {
+      // `slug` et non `link` : le lien de l'entreprise peut changer, mais les
+      // comptes des employés restent inscrits sous l'identifiant d'origine.
       const credential = company
         ? internalEmail(identifier, company.slug)
         : identifier.trim();

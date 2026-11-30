@@ -14,9 +14,7 @@ import { fetchCompanyBySlug } from './services/memberService';
 import { NotificationsProvider } from './notifications/NotificationsContext';
 import PlatformSetup from './pages/PlatformSetup';
 import ResetPassword from './pages/ResetPassword';
-import MentionsLegales from './pages/legal/MentionsLegales';
-import Confidentialite from './pages/legal/Confidentialite';
-import Conditions from './pages/legal/Conditions';
+import LegalPage from './pages/legal/LegalPage';
 import { DEFAULT_SECTION } from './routes/sections';
 
 // ── Protected Route — uses AuthContext ────────────────────────
@@ -65,6 +63,11 @@ const SectionOrCompanyLogin = () => {
   }
 
   if (currentUser) return <ProtectedRoute><RoleDashboard /></ProtectedRoute>;
+  // Ancien lien (renommé par le superadmin) : on bascule sur l'actuel, pour
+  // que l'employé prenne l'habitude de la bonne adresse.
+  if (company?.link && company.link !== String(section).trim().toLowerCase()) {
+    return <Navigate to={`/${company.link}`} replace />;
+  }
   if (company) return <Login company={company} />;
   return <Navigate to="/login" replace />;
 };
@@ -102,9 +105,9 @@ const AppRoutes = () => {
       {/* Documents légaux — lisibles sans compte : un visiteur doit pouvoir
           consulter les conditions avant de s'engager, et un ancien client
           après son départ. */}
-      <Route path="/mentions-legales" element={<MentionsLegales />} />
-      <Route path="/confidentialite" element={<Confidentialite />} />
-      <Route path="/conditions" element={<Conditions />} />
+      <Route path="/mentions-legales" element={<LegalPage slug="mentions-legales" />} />
+      <Route path="/confidentialite" element={<LegalPage slug="confidentialite" />} />
+      <Route path="/conditions" element={<LegalPage slug="conditions" />} />
 
       {/* Récupération de compte — accessible sans être connecté. */}
       <Route path="/reset-password" element={<ResetPassword />} />

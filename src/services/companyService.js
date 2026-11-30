@@ -167,6 +167,27 @@ export const updateCompany = async (id, patch) => {
   return data;
 };
 
+/**
+ * Change l'adresse de connexion d'une entreprise (stock-expart.com/<lien>).
+ *
+ * Les identifiants des employés ne bougent pas : ils reposent sur le `slug`,
+ * qui reste figé. L'ancien lien continue de mener à l'entreprise. La base
+ * vérifie le rôle, la forme du lien et sa disponibilité (migration 0020) et
+ * renvoie un message lisible en cas de refus.
+ */
+export const changeCompanyLink = async (id, link) => {
+  const sb = requireSupabase();
+  const { data, error } = await sb.from('companies').update({ link }).eq('id', id).select().single();
+  if (error) {
+    // Colonne inconnue de l'API : la migration n'a pas encore été appliquée.
+    if (error.code === 'PGRST204' || /'link' column/i.test(error.message || '')) {
+      throw new Error('La migration 0020_company_link.sql doit d\'abord être exécutée sur la base.');
+    }
+    throw error;
+  }
+  return data;
+};
+
 /** Membres d'une entreprise — vue superadmin. */
 export const fetchCompanyMembers = async (companyId) => {
   const sb = requireSupabase();

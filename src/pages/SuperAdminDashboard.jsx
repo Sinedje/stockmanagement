@@ -1,7 +1,7 @@
 import { useT } from '../i18n/I18nContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { message, Tag } from 'antd';
-import { AppstoreOutlined, BankOutlined, CheckCircleOutlined, DashboardOutlined, FileTextOutlined, GlobalOutlined, PlusOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, BankOutlined, CheckCircleOutlined, DashboardOutlined, FileProtectOutlined, FileTextOutlined, GlobalOutlined, PlusOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
 import DashboardLayout from '../components/layouts/DashboardLayout';
 import { Toolbar, Panel, Table, SearchInput, Button } from '../components/ui';
 import CompanyWizard from '../components/superadmin/CompanyWizard';
@@ -10,6 +10,7 @@ import PlatformOverview from '../components/superadmin/PlatformOverview';
 import PlatformSettingsPanel from '../components/superadmin/PlatformSettingsPanel';
 import UserSearch from '../components/superadmin/UserSearch';
 import AuditTable from '../components/superadmin/AuditTable';
+import LegalPagesEditor from '../components/superadmin/LegalPagesEditor';
 import { useSectionRoute } from '../routes/sections';
 import NotificationsPanel from '../notifications/NotificationsPanel';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -24,6 +25,7 @@ const SECTION_DEFS = [
   { id: 'companies', key: 's.entreprises',       icon: BankOutlined },
   { id: 'users',     key: 's.utilisateurs',      icon: TeamOutlined },
   { id: 'audit',     key: 's.journal',           icon: FileTextOutlined },
+  { id: 'legal',     key: 's.pages_legales',     icon: FileProtectOutlined },
   { id: 'settings',  key: 's.parametres',        icon: SettingOutlined },
 ];
 
@@ -52,6 +54,7 @@ const SuperAdminDashboard = () => {
     companies: t('s.creez_et_supervisez_les_entreprises_clientes'),
     users: t('s.rechercher_un_compte_dans_toutes_les_entrepr'),
     audit: t('s.trace_des_actions_sensibles_en_ajout_seul'),
+    legal: t('s.pages_legales_sous_titre'),
     settings: t('s.modules_par_defaut_et_votre_compte'),
   };
   const [companies, setCompanies] = useState([]);
@@ -109,7 +112,9 @@ const SuperAdminDashboard = () => {
     const q = search.trim().toLowerCase();
     if (!q) return companies;
     return companies.filter(c =>
-      c.name.toLowerCase().includes(q) || (c.slug || '').toLowerCase().includes(q)
+      c.name.toLowerCase().includes(q)
+      || (c.link || '').toLowerCase().includes(q)
+      || (c.slug || '').toLowerCase().includes(q)
     );
   }, [companies, search]);
 
@@ -120,7 +125,7 @@ const SuperAdminDashboard = () => {
       render: (v, row) => (
         <div className="min-w-0">
           <div className="text-[0.82rem] font-medium text-text-heading truncate">{v}</div>
-          <div className="text-[0.68rem] text-text-muted truncate">{row.slug}</div>
+          <div className="text-[0.68rem] text-text-muted truncate">/{row.link || row.slug}</div>
         </div>
       ),
     },
@@ -186,6 +191,8 @@ const SuperAdminDashboard = () => {
         <UserSearch />
       ) : activeTab === 'audit' ? (
         <AuditTable />
+      ) : activeTab === 'legal' ? (
+        <LegalPagesEditor />
       ) : activeTab === 'notifications' ? (
         <NotificationsPanel />
       ) : activeTab === 'settings' ? (

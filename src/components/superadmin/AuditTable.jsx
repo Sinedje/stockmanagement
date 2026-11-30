@@ -10,6 +10,9 @@ import { fetchAuditLog } from '../../services/operationsService';
 const LABEL_KEYS = {
   'company.created': 's.entreprise_creee',
   'company.updated': 's.entreprise_modifiee',
+  'company.link_changed': 's.lien_modifie',
+  'legal.updated': 's.page_legale_modifiee',
+  'legal.reset': 's.page_legale_restauree',
   'company.suspended': 's.entreprise_suspendue',
   'company.reactivated': 's.entreprise_reactivee',
   'company.deleted': 's.entreprise_supprimee',

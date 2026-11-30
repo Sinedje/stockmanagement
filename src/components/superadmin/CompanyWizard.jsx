@@ -9,11 +9,7 @@ import { Panel, Input, Select, Button } from '../ui';
 import { LANGUAGES } from '../../i18n/translations';
 import { FEATURES, isFeatureEnabled } from '../../config/features';
 import { fetchPlatformSettings } from '../../services/companyService';
-
-/** Identifiant d'URL lisible dérivé du nom. */
-const toSlug = (s) =>
-  s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-   .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+import { toSlug, normalizeLinkInput, linkProblem } from '../../utils/companyLink';
 
 const buildSteps = (t) => [
   { title: t('s.entreprise'),     icon: <BankOutlined /> },
@@ -61,12 +57,13 @@ const CompanyWizard = ({ onCancel, onSubmit, saving }) => {
 
   const problems = useMemo(() => ({
     0: !form.name.trim() ? "Le nom de l'entreprise est obligatoire."
-       : !form.slug.trim() ? "L'identifiant d'URL est obligatoire." : '',
+       : !form.slug.trim() ? "L'identifiant d'URL est obligatoire."
+       : linkProblem(toSlug(form.slug)) ? t(linkProblem(toSlug(form.slug))) : '',
     1: '',
     2: !form.adminName.trim() ? "Le nom de l'administrateur est obligatoire."
        : !/^\S+@\S+\.\S+$/.test(form.adminEmail) ? "L'e-mail de l'administrateur est invalide." : '',
     3: '',
-  }), [form, slugTouched]);
+  }), [form, t]);
 
   const next = () => {
     const p = problems[step];
@@ -81,7 +78,7 @@ const CompanyWizard = ({ onCancel, onSubmit, saving }) => {
       if (problems[i]) { setStep(i); return setError(problems[i]); }
     }
     onSubmit({
-      name: form.name.trim(), slug: form.slug.trim(), activity: form.activity.trim(),
+      name: form.name.trim(), slug: toSlug(form.slug), activity: form.activity.trim(),
       phones: form.phones.trim(), ncc: form.ncc.trim(), rccm: form.rccm.trim(),
       language: form.language,
       features: form.features,
@@ -110,7 +107,7 @@ const CompanyWizard = ({ onCancel, onSubmit, saving }) => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input label={t('s.nom')} value={form.name} onChange={set('name')} placeholder={t('s.ex_feu_flamenco')} />
               <Input label="Identifiant d'URL" value={form.slug}
-                     onChange={(e) => { setSlugTouched(true); setForm(f => ({ ...f, slug: toSlug(e.target.value) })); }}
+                     onChange={(e) => { setSlugTouched(true); setForm(f => ({ ...f, slug: normalizeLinkInput(e.target.value) })); }}
                      hint={t('s.lettres_chiffres_et_tirets')} />
             </div>
             <Input label={t('s.activite')} value={form.activity} onChange={set('activity')}
@@ -182,7 +179,7 @@ const CompanyWizard = ({ onCancel, onSubmit, saving }) => {
           <dl className="text-[0.82rem] divide-y divide-black/5 dark:divide-white/10">
             {[
               [t('s.entreprise'), form.name],
-              [t('s.identifiant_d_url'), form.slug],
+              [t('s.identifiant_d_url'), toSlug(form.slug)],
               [t('s.activite'), form.activity || '—'],
               [t('s.langue'), LANGUAGES.find(l => l.value === form.language)?.label],
               [t('s.modules'), disabledCount ? t('s.n_sur_total', { n: FEATURES.length - disabledCount, total: FEATURES.length }) : t('s.tous_actives')],

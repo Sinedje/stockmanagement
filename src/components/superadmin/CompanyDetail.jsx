@@ -4,7 +4,7 @@ import { Tabs, Switch, Tag, message, Popconfirm } from 'antd';
 import {
   BankOutlined, AppstoreOutlined, TeamOutlined, WarningOutlined,
   ArrowLeftOutlined, MailOutlined, StopOutlined, CheckCircleOutlined, DeleteOutlined,
-  FileTextOutlined, DownloadOutlined,
+  FileTextOutlined, DownloadOutlined, LinkOutlined, CopyOutlined,
 } from '@ant-design/icons';
 import { Panel, Input, Select, Button, Table } from '../ui';
 import { FEATURES, isFeatureEnabled } from '../../config/features';
@@ -12,8 +12,9 @@ import { LANGUAGES } from '../../i18n/translations';
 import {
   updateCompany, setCompanyFeatures, fetchCompanyMembers,
   setMemberActive, setMemberRole, sendMemberPasswordReset,
-  setCompanyStatus, deleteCompany,
+  setCompanyStatus, deleteCompany, changeCompanyLink,
 } from '../../services/companyService';
+import { toSlug, normalizeLinkInput, linkProblem, companyLoginUrl } from '../../utils/companyLink';
 import { recordAudit, exportCompany, downloadJson } from '../../services/operationsService';
 import AuditTable from './AuditTable';
 import { useAuth } from '../../context/AuthContext';
@@ -57,6 +58,37 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
   const [saving, setSaving] = useState(false);
   const [confirmName, setConfirmName] = useState('');
   const [exporting, setExporting] = useState(false);
+
+  // Avant la migration 0020, `link` n'existe pas : le slug faisait office de lien.
+  const [link, setLink] = useState(company.link || company.slug);
+  const [linkDraft, setLinkDraft] = useState(company.link || company.slug);
+  const [savingLink, setSavingLink] = useState(false);
+  const nextLink = toSlug(linkDraft);
+  const linkIssue = linkProblem(nextLink);
+  const linkChanged = nextLink !== link;
+
+  const saveLink = async () => {
+    setSavingLink(true);
+    try {
+      const updated = await changeCompanyLink(company.id, nextLink);
+      await trace('company.link_changed', company.name, { from: link, to: updated.link });
+      setLink(updated.link);
+      setLinkDraft(updated.link);
+      message.success(t('s.lien_modifie'));
+      onChanged?.();
+    } catch (err) { message.error(err.message); }
+    finally { setSavingLink(false); }
+  };
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(companyLoginUrl(link));
+      message.success(t('s.lien_copie'));
+    } catch {
+      // Presse-papiers refusé (contexte non sécurisé) : on montre l'adresse.
+      message.info(companyLoginUrl(link));
+    }
+  };
 
   const loadMembers = useCallback(async () => {
     try { setMembers(await fetchCompanyMembers(company.id)); }
@@ -159,6 +191,34 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
     {
       key: 'info', label: <span className="flex items-center gap-1.5"><BankOutlined /> {t('s.informations')}</span>,
       children: (
+        <div className="space-y-4">
+        <Panel title={t('s.lien_de_connexion')} icon={LinkOutlined} subtitle={t('s.lien_de_connexion_aide')}>
+          <div className="flex items-center gap-2 flex-wrap mb-4">
+            <code className="text-[0.82rem] text-text-heading bg-black/5 dark:bg-white/10 rounded-md px-2 py-1 break-all">
+              {companyLoginUrl(link)}
+            </code>
+            <Button icon={<CopyOutlined />} onClick={copyLink}>{t('s.copier')}</Button>
+          </div>
+          <Input label={t('s.nouveau_lien')} value={linkDraft}
+                 addonBefore={`${window.location.host}/`}
+                 onChange={e => setLinkDraft(normalizeLinkInput(e.target.value))}
+                 error={linkChanged && linkIssue ? t(linkIssue) : undefined}
+                 hint={t('s.lien_regles')} />
+          <div className="flex justify-end">
+            <Popconfirm
+              title={t('s.changer_le_lien')}
+              description={t('s.changer_le_lien_confirmation', { from: link, to: nextLink })}
+              okText={t('s.changer_le_lien')} cancelText={t('s.annuler')}
+              disabled={!linkChanged || !!linkIssue}
+              onConfirm={saveLink}
+            >
+              <Button type="primary" icon={<LinkOutlined />} loading={savingLink}
+                      disabled={!linkChanged || !!linkIssue}>
+                {t('s.changer_le_lien')}
+              </Button>
+            </Popconfirm>
+          </div>
+        </Panel>
         <Panel>
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -202,6 +262,7 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
             <Button type="primary" loading={saving} onClick={saveInfo}>{t('s.enregistrer')}</Button>
           </div>
         </Panel>
+        </div>
       ),
     },
     {
@@ -317,7 +378,7 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
         <Tag color={company.status === 'active' ? 'green' : 'red'} bordered={false}>
           {company.status === 'active' ? 'Active' : 'Suspendue'}
         </Tag>
-        <span className="text-[0.72rem] text-text-muted">{company.slug}</span>
+        <span className="text-[0.72rem] text-text-muted">/{link}</span>
       </div>
       <Tabs items={tabs} />
     </div>

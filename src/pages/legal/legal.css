@@ -31,7 +31,18 @@
 
 .legal-doc strong { color: var(--text-heading); font-weight: 600; }
 
-/* Encadré signalant qu'un point reste à compléter ou à faire relire. */
+.legal-doc ol {
+  margin: 0 0 0.9rem 1.3rem;
+  list-style: decimal;
+}
+
+.legal-doc a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Encadré (« > » en Markdown) : point à faire relire, précision, réserve. */
 .legal-note {
   margin: 1rem 0;
   padding: 0.75rem 0.9rem;
@@ -42,3 +53,11 @@
   line-height: 1.6;
   color: var(--text-secondary);
 }
+
+.legal-doc .legal-note p {
+  font-size: inherit;
+  line-height: inherit;
+  margin-bottom: 0.4rem;
+}
+
+.legal-doc .legal-note p:last-child { margin-bottom: 0; }
