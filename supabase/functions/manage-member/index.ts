@@ -10,7 +10,11 @@
 //  RLS. Elle ne doit jamais atteindre le navigateur : l'appel passe donc par
 //  cette fonction, exécutée côté Supabase.
 //
-//  Déploiement :  supabase functions deploy manage-member
+//  Déploiement :  supabase functions deploy manage-member --no-verify-jwt
+//
+//  --no-verify-jwt : le contrôle automatique de la plateforme ne connaît que
+//  les anciennes clés JWT. La fonction vérifie elle-même la session et le rôle
+//  de l'appelant (étape 1 ci-dessous) ; rien n'est donc ouvert pour autant.
 // ============================================================================
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -25,6 +29,22 @@ const json = (body: unknown, status = 200) =>
     headers: { ...cors, 'Content-Type': 'application/json' },
   });
 
+/**
+ * Clé du projet : la nouvelle si elle existe, l'ancienne sinon.
+ *
+ * Supabase injecte les nouvelles clés (publishable / secret) sous forme de
+ * dictionnaire JSON indexé par nom, la première s'appelant « default ». Tant
+ * qu'elles n'ont pas été créées, on retombe sur les clés historiques — ce qui
+ * permet de déployer ce code avant, pendant et après leur remplacement.
+ */
+const projectKey = (jsonVar: string, legacyVar: string): string => {
+  try {
+    const keys = JSON.parse(Deno.env.get(jsonVar) ?? '{}');
+    if (typeof keys?.default === 'string' && keys.default) return keys.default;
+  } catch { /* variable absente ou illisible : clé historique */ }
+  return Deno.env.get(legacyVar)!;
+};
+
 /** Seuls ces rôles administrent les comptes de leur entreprise. */
 const ADMIN_ROLES = ['ceo', 'manager'];
 const MEMBER_ROLES = ['ceo', 'manager', 'accountant', 'cashier', 'storekeeper'];
@@ -37,11 +57,11 @@ Deno.serve(async (req) => {
     if (!authHeader) return json({ error: 'Authentification requise' }, 401);
 
     const url = Deno.env.get('SUPABASE_URL')!;
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceKey = projectKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY');
 
     // 1. Identifier l'appelant avec SON jeton, donc soumis à la RLS. Le client
     //    annonce ce qu'il veut ; on ne le croit sur rien.
-    const asCaller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    const asCaller = createClient(url, projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY'), {
       global: { headers: { Authorization: authHeader } },
     });
     // Le profil doit être cherché par l'identifiant du porteur du jeton : la
