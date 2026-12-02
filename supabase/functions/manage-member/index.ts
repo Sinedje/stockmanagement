@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
         return json({ error: 'Nom d’utilisateur : 3 à 32 caractères, sans espace ni accent.' }, 400);
       }
       if (!name) return json({ error: 'Le nom est obligatoire.' }, 400);
-      if (password.length < 8) return json({ error: 'Mot de passe : 8 caractères minimum.' }, 400);
+      if (password.length < 10) return json({ error: 'Mot de passe : 10 caractères minimum.' }, 400);
       if (!MEMBER_ROLES.includes(role)) return json({ error: 'Rôle inconnu.' }, 400);
       if (!(await storeBelongsToCompany(storeId))) {
         return json({ error: 'Ce magasin n’appartient pas à votre entreprise.' }, 403);
@@ -161,7 +161,7 @@ Deno.serve(async (req) => {
     if (action === 'set_password') {
       const profileId = String(body.profileId ?? '');
       const password = String(body.password ?? '');
-      if (password.length < 8) return json({ error: 'Mot de passe : 8 caractères minimum.' }, 400);
+      if (password.length < 10) return json({ error: 'Mot de passe : 10 caractères minimum.' }, 400);
 
       const { data: target } = await admin
         .from('profiles').select('id, company_id, role, name').eq('id', profileId).single();

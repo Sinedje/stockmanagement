@@ -112,8 +112,8 @@ export const translations = {
     // — Chaînes des écrans (extraites automatiquement) —
     's.2_articles_a_transferer': '2. Articles à transférer',
     's.50_premiers_comptes_affinez_la_recherche': '50 premiers comptes — affinez la recherche',
-    's.8_caracteres_minimum': '8 caractères minimum',
-    's.8_caracteres_minimum_2': '8 caractères minimum.',
+    's.8_caracteres_minimum': '10 caractères minimum',
+    's.8_caracteres_minimum_2': '10 caractères minimum.',
     's.a_jour': 'À jour',
     's.a_l_instant': 'À l\'instant',
     's.a_retourner': 'À retourner',
@@ -1079,8 +1079,8 @@ export const translations = {
     // — Screen strings —
     's.2_articles_a_transferer': '2. Items to transfer',
     's.50_premiers_comptes_affinez_la_recherche': 'First 50 accounts — narrow your search',
-    's.8_caracteres_minimum': '8 characters minimum',
-    's.8_caracteres_minimum_2': '8 characters minimum.',
+    's.8_caracteres_minimum': '10 characters minimum',
+    's.8_caracteres_minimum_2': '10 characters minimum.',
     's.a_jour': 'Up to date',
     's.a_l_instant': 'Just now',
     's.a_retourner': 'To return',

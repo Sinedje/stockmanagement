@@ -47,7 +47,7 @@ const PlatformSetup = () => {
   const submit = async () => {
     if (!form.name.trim()) return setError('Votre nom est obligatoire.');
     if (!/^\S+@\S+\.\S+$/.test(form.email)) return setError("L'adresse e-mail est invalide.");
-    if (form.password.length < 8) return setError('Le mot de passe doit faire au moins 8 caractères.');
+    if (form.password.length < 10) return setError('Le mot de passe doit faire au moins 10 caractères.');
     if (form.password !== form.confirm) return setError('Les deux mots de passe diffèrent.');
 
     setError('');

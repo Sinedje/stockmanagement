@@ -52,7 +52,7 @@ const MyAccountPanel = () => {
   };
 
   const savePassword = async () => {
-    if (pwd.a.length < 8) return message.error(t('s.8_caracteres_minimum_2'));
+    if (pwd.a.length < 10) return message.error(t('s.8_caracteres_minimum_2'));
     if (pwd.a !== pwd.b) return message.error(t('s.les_deux_mots_de_passe_different'));
     setSaving('pwd');
     try {

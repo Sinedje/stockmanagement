@@ -57,7 +57,7 @@ const ResetPassword = () => {
   };
 
   const save = async () => {
-    if (pwd.a.length < 8) return setError('Le mot de passe doit faire au moins 8 caractères.');
+    if (pwd.a.length < 10) return setError('Le mot de passe doit faire au moins 10 caractères.');
     if (pwd.a !== pwd.b) return setError('Les deux mots de passe diffèrent.');
     setError(''); setBusy(true);
     try {

@@ -23,7 +23,7 @@ const UserManagement = () => {
   const [savingPwd, setSavingPwd] = useState(false);
 
   const confirmReset = async () => {
-    if (newPwd.length < 8) return message.error(t('s.8_caracteres_minimum_2'));
+    if (newPwd.length < 10) return message.error(t('s.8_caracteres_minimum_2'));
     setSavingPwd(true);
     try {
       await setMemberPassword(resetting.id, newPwd);
@@ -253,7 +253,7 @@ const UserManagement = () => {
           title={t('s.nouveau_mot_de_passe_pour_name', { name: resetting.name })}
           onOk={confirmReset}
           okText={t('s.modifier')}
-          okDisabled={newPwd.length < 8}
+          okDisabled={newPwd.length < 10}
           confirmLoading={savingPwd}
         >
           <AntInput.Password
