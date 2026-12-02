@@ -6,7 +6,13 @@ import Product from './src/models/Product.model.js';
 import Customer from './src/models/Customer.model.js';
 import CustomerTransaction from './src/models/CustomerTransaction.model.js';
 
-const uri = 'mongodb+srv://sinedjemanoel_db_user:tDJ0ChCXdfbKons6@cluster0.qia5bxl.mongodb.net/stock_management?retryWrites=true&w=majority&appName=Cluster0';
+// URI lue dans l'environnement, jamais écrite dans le dépôt (public) :
+//   node --env-file=.env.local cleanup_sales.js
+const uri = process.env.MONGODB_URI;
+if (!uri) {
+  console.error('MONGODB_URI est requis.');
+  process.exit(1);
+}
 
 async function cleanup() {
   try {

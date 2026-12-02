@@ -59,6 +59,15 @@ export const getCache = async (key) => {
   } catch { return null; }
 };
 
+/** Vide le cache de référence (pas la file des ventes en attente). */
+export const clearCache = async () => {
+  try {
+    await tx('readwrite', (s) => s.clear());
+  } catch (err) {
+    console.warn('Cache hors ligne non vidé :', err?.message);
+  }
+};
+
 /** Horodatage du cache le plus ancien, pour dire à l'écran de quand il date. */
 export const cacheAge = async () => {
   const rows = await Promise.all(CACHED_KEYS.map(getCache));

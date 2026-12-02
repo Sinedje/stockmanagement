@@ -18,6 +18,7 @@ import {
   VerticalAlignTopOutlined,
 } from '@ant-design/icons';
 import { InputNumber, Popconfirm, Segmented, Select, Tag, message } from 'antd';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 const TransferManager = ({ scopedToUserStore = false }) => {
   const t = useT();
@@ -211,7 +212,7 @@ const TransferManager = ({ scopedToUserStore = false }) => {
     printWindow.document.write(`
       <html>
         <head>
-          <title>${isReceptionVoucher ? 'Bon de Réception' : 'Bon de Transfert'} ${transfer.reference}</title>
+          <title>${isReceptionVoucher ? 'Bon de Réception' : 'Bon de Transfert'} ${escapeHtml(transfer.reference)}</title>
           <style>
             body { font-family: system-ui, sans-serif; padding: 36px; color: #000; }
             .meta { display: flex; justify-content: space-between; margin-bottom: 24px; margin-top: 16px; gap: 16px; }
@@ -231,15 +232,15 @@ const TransferManager = ({ scopedToUserStore = false }) => {
           ${printHeaderHtml(companySettings, { title: voucherTitle })}
           <div class="meta">
             <div class="meta-box">
-              <strong>${t('s.ref')}</strong> ${transfer.reference}<br/>
+              <strong>${t('s.ref')}</strong> ${escapeHtml(transfer.reference)}<br/>
               <strong>${t('s.date_2')}</strong> ${new Date(transfer.date).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}<br/>
               <strong>${t('s.statut_2')}</strong> ${transfer.status === 'completed' ? 'Réceptionné' : 'En transit'}
-              ${transfer.receivedBy ? `<br/><strong>Réceptionné par :</strong> ${transfer.receivedBy}` : ''}
+              ${transfer.receivedBy ? `<br/><strong>Réceptionné par :</strong> ${escapeHtml(transfer.receivedBy)}` : ''}
             </div>
             <div class="meta-box">
-              <strong>${t('s.de')}</strong> ${fromStore}<br/>
-              <strong>${t('s.vers')}</strong> ${toStore}<br/>
-              <strong>${t('s.initie_par')}</strong> ${transfer.initiatedBy || '—'}
+              <strong>${t('s.de')}</strong> ${escapeHtml(fromStore)}<br/>
+              <strong>${t('s.vers')}</strong> ${escapeHtml(toStore)}<br/>
+              <strong>${t('s.initie_par')}</strong> ${escapeHtml(transfer.initiatedBy || '—')}
               ${transfer.receivedDate ? `<br/><strong>Date réception :</strong> ${new Date(transfer.receivedDate).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
             </div>
           </div>
@@ -255,8 +256,8 @@ const TransferManager = ({ scopedToUserStore = false }) => {
             <tbody>
               ${itemsWithAmounts.map(item => `
                 <tr>
-                  <td><strong>${item.name}</strong></td>
-                  <td class="center">${item.quantity}</td>
+                  <td><strong>${escapeHtml(item.name)}</strong></td>
+                  <td class="center">${escapeHtml(item.quantity)}</td>
                   <td class="num">${formatPrice(item.unitCost)}</td>
                   <td class="num"><strong>${formatPrice(item.lineTotal)}</strong></td>
                 </tr>

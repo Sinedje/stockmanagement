@@ -1,3 +1,5 @@
+// Identifiants lus dans l'environnement (E2E_USERNAME, E2E_PASSWORD), jamais
+// écrits dans le dépôt : il est public.
 import { chromium } from 'playwright';
 const b = await chromium.launch({ channel: 'chrome' });
 for (const lang of ['fr','en']) {
@@ -7,8 +9,8 @@ for (const lang of ['fr','en']) {
   p.on('pageerror', e => errs.push('PAGE: '+e.message.slice(0,130)));
   await p.goto('http://localhost:5173/feu-flamenco', { waitUntil: 'networkidle' });
   await p.waitForTimeout(1800);
-  await p.fill('input[type="text"], input[type="email"]', 'admin');
-  await p.fill('input[type="password"]', 'Flamenco@Test2026');
+  await p.fill('input[type="text"], input[type="email"]', process.env.E2E_USERNAME || 'admin');
+  await p.fill('input[type="password"]', process.env.E2E_PASSWORD ?? '');
   await p.click('button[type="submit"]');
   await p.waitForTimeout(6000);
   if (lang === 'en') {

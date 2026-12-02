@@ -30,6 +30,16 @@ function getEnvConfig() {
   };
 }
 
+const ALLOWED_IMAGE_TYPES = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Base64 grossit d'un tiers : au-delà, la requête est coupée sans être lue.
+const MAX_BODY_BYTES = Math.ceil(MAX_IMAGE_BYTES * 1.4) + 1024;
+
 let supabaseAdmin = null;
 function getSupabaseAdmin() {
   if (supabaseAdmin) return supabaseAdmin;
@@ -70,10 +80,18 @@ export async function saveProductImage(base64Data, prefix = 'prod') {
   const [header, base64] = base64Data.split(',');
   const mimeMatch = header.match(/:(.*?);/);
   const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-  const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
-  const buffer = Buffer.from(base64, 'base64');
+  // Le type et le préfixe viennent du client : sans liste fermée, un type
+  // « text/html » déposait une page piégée, et un préfixe « ../../src/x »
+  // écrivait un fichier n'importe où sur le disque.
+  const ext = ALLOWED_IMAGE_TYPES[mime];
+  if (!ext) throw new Error('Type d\'image non accepté (PNG, JPEG, WebP ou GIF).');
+  const safePrefix = /^[a-z0-9_-]{1,32}$/i.test(String(prefix)) ? String(prefix) : 'prod';
+  const buffer = Buffer.from(base64 || '', 'base64');
+  if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+    throw new Error('Image vide ou trop lourde (5 Mo au plus).');
+  }
 
-  const filename = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const filename = `${safePrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const storagePath = `products/${filename}`;
 
   // 1. Sauvegarde locale (sur le disque dans public/uploads/products)
@@ -128,8 +146,20 @@ export function createUploadMiddleware() {
     if (req.method === 'POST' && req.url === '/api/upload-image') {
       try {
         let body = '';
-        req.on('data', chunk => { body += chunk; });
+        let tooLarge = false;
+        req.on('data', chunk => {
+          if (tooLarge) return;
+          body += chunk;
+          if (body.length > MAX_BODY_BYTES) {
+            tooLarge = true;
+            res.statusCode = 413;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: false, error: 'Image trop lourde' }));
+            req.destroy();
+          }
+        });
         req.on('end', async () => {
+          if (tooLarge) return;
           try {
             const data = JSON.parse(body || '{}');
             const result = await saveProductImage(data.image, data.prefix || 'prod');

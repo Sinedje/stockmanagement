@@ -3,9 +3,21 @@
  */
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://vemghnhwwhabdsoojjro.supabase.co';
-const SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZlbWdobmh3d2hhYmRzb29qanJvIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4OTAzOTAxNSwiZXhwIjoyMTA0NjE1MDE1fQ.o_LtXULq3k8kPgAR29ctPfJnyiqDjiyWsxIunj1_ieU';
-const ANON_KEY = 'sb_publishable_dA6YU6DNijZ_QhDnjddIdQ_6DLsrQg9';
+// Clés lues dans l'environnement, jamais écrites dans le dépôt (public) :
+//   node --env-file=.env.local scripts/<script>.js
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!SUPABASE_URL || !SERVICE_KEY) {
+  console.error('VITE_SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont requis (voir .env.example).');
+  process.exit(1);
+}
+const ANON_KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const TEST_EMAIL = process.env.TEST_LOGIN_EMAIL;
+const TEST_PASSWORD = process.env.TEST_LOGIN_PASSWORD;
+if (!ANON_KEY || !TEST_EMAIL || !TEST_PASSWORD) {
+  console.error('VITE_SUPABASE_PUBLISHABLE_KEY, TEST_LOGIN_EMAIL et TEST_LOGIN_PASSWORD sont requis.');
+  process.exit(1);
+}
 
 const COMPANY_ID = '0ba12ceb-6107-40a8-bc2e-f008ce55b9d4';
 // Stores
@@ -51,8 +63,8 @@ async function run() {
   console.log('\n3. Connexion du manager MOKOLO...');
   const client = createClient(SUPABASE_URL, ANON_KEY);
   const { data: authData, error: authErr } = await client.auth.signInWithPassword({
-    email: 'admin@feu-flamenco.local',
-    password: 'Password123!'
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD
   });
   if (authErr) { console.error('Erreur login:', authErr); return; }
   console.log('   → Connecté en tant que:', authData.user.email);

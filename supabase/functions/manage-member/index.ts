@@ -70,8 +70,12 @@ Deno.serve(async (req) => {
     const { data: { user: caller } } = await asCaller.auth.getUser();
     if (!caller) return json({ error: 'Session invalide' }, 401);
     const { data: me } = await asCaller
-      .from('profiles').select('id, role, company_id').eq('id', caller.id).single();
+      .from('profiles').select('id, role, company_id, is_active').eq('id', caller.id).single();
     if (!me) return json({ error: 'Profil introuvable' }, 403);
+    // Cette fonction agit avec la clé de service : la RLS ne la protège pas.
+    // Un compte désactivé garde un jeton valable jusqu'à son expiration ; il
+    // ne doit plus pouvoir créer de comptes ni changer de mots de passe.
+    if (!me.is_active) return json({ error: 'Compte désactivé' }, 403);
 
     const isSuperadmin = me.role === 'superadmin';
     if (!isSuperadmin && !ADMIN_ROLES.includes(me.role)) {
@@ -88,8 +92,19 @@ Deno.serve(async (req) => {
     if (!companyId) return json({ error: 'Entreprise non déterminée' }, 400);
 
     const { data: company } = await admin
-      .from('companies').select('id, slug, name, max_users').eq('id', companyId).single();
+      .from('companies').select('id, slug, name, max_users, status').eq('id', companyId).single();
     if (!company) return json({ error: 'Entreprise introuvable' }, 404);
+    if (!isSuperadmin && company.status !== 'active') {
+      return json({ error: 'Entreprise suspendue' }, 403);
+    }
+
+    /** Un magasin d'une autre entreprise ne peut pas être assigné. */
+    const storeBelongsToCompany = async (storeId: string | null) => {
+      if (!storeId) return true;
+      const { data: store } = await admin
+        .from('stores').select('id').eq('id', storeId).eq('company_id', companyId).maybeSingle();
+      return Boolean(store);
+    };
 
     /* ── Créer un employé ────────────────────────────────────────────────── */
     if (action === 'create') {
@@ -105,6 +120,9 @@ Deno.serve(async (req) => {
       if (!name) return json({ error: 'Le nom est obligatoire.' }, 400);
       if (password.length < 8) return json({ error: 'Mot de passe : 8 caractères minimum.' }, 400);
       if (!MEMBER_ROLES.includes(role)) return json({ error: 'Rôle inconnu.' }, 400);
+      if (!(await storeBelongsToCompany(storeId))) {
+        return json({ error: 'Ce magasin n’appartient pas à votre entreprise.' }, 403);
+      }
       // Un gérant ne peut pas se hisser au-dessus de lui-même.
       if (!isSuperadmin && me.role === 'manager' && role === 'ceo') {
         return json({ error: 'Un gérant ne peut pas créer un compte de direction.' }, 403);
@@ -172,6 +190,23 @@ Deno.serve(async (req) => {
       }
       if (!isSuperadmin && me.role === 'manager' && (target.role === 'ceo' || body.role === 'ceo')) {
         return json({ error: 'Un gérant ne peut pas modifier un compte de direction.' }, 403);
+      }
+
+      // Mêmes règles que la base (0022) : la clé de service passe outre le
+      // déclencheur, la fonction doit donc les appliquer elle-même.
+      if (!isSuperadmin && target.id === me.id) {
+        const roleChanges = body.role !== undefined && String(body.role) !== target.role;
+        const statusChanges = body.isActive !== undefined && Boolean(body.isActive) !== target.is_active;
+        if (roleChanges || statusChanges) {
+          return json({ error: 'Un compte ne peut pas modifier son propre rôle ni son statut.' }, 403);
+        }
+        const storeChanges = body.storeId !== undefined && (body.storeId || null) !== target.store_id;
+        if (storeChanges && me.role !== 'ceo') {
+          return json({ error: 'Un gérant ne peut pas modifier son propre magasin.' }, 403);
+        }
+      }
+      if (body.storeId !== undefined && !(await storeBelongsToCompany(body.storeId ? String(body.storeId) : null))) {
+        return json({ error: 'Ce magasin n’appartient pas à votre entreprise.' }, 403);
       }
 
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };

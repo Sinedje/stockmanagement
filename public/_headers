@@ -1,0 +1,23 @@
+# En-têtes de sécurité servis par Netlify sur toutes les pages.
+#
+# - frame-ancestors / X-Frame-Options : interdit d'afficher l'application dans
+#   un cadre d'un autre site (« clickjacking » : faire cliquer un caissier ou
+#   le CEO sur un bouton caché sous une page piégée).
+# - object-src / base-uri / form-action : ferment des voies d'injection
+#   classiques sans rien changer au fonctionnement de l'application.
+# - nosniff : un fichier n'est jamais interprété autrement que son type.
+#
+# La politique complète (scripts limités à l'application, connexions limitées
+# à Supabase) est d'abord publiée en « Report-Only » : le navigateur signale ce
+# qu'elle bloquerait sans rien bloquer. Les fenêtres d'impression contiennent
+# un petit script en ligne (window.print) qu'elle refuserait. Une fois ces
+# scripts retirés et la console vérifiée, renommer l'en-tête en
+# Content-Security-Policy pour l'appliquer.
+/*
+  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://vemghnhwwhabdsoojjro.supabase.co wss://vemghnhwwhabdsoojjro.supabase.co https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000

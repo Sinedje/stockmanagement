@@ -9,6 +9,7 @@
 import api from './api';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { forgetCompany } from './supabaseData';
+import { clearCache } from '../offline/cache';
 
 /**
  * Deux systèmes d'authentification coexistent pendant la migration :
@@ -56,6 +57,19 @@ const toAppUser = (authUser, profile) => ({
   language: profile.language || null,   // null = suivre l'entreprise
 });
 
+/**
+ * Une entreprise suspendue par l'exploitant ne doit plus travailler. La base
+ * coupe déjà l'accès à ses données (migration 0023) ; ceci affiche la raison au
+ * lieu d'un tableau de bord vide. Renvoie true seulement si la suspension a été
+ * lue : une panne réseau ne doit pas déconnecter une caisse hors ligne.
+ */
+const isCompanySuspended = async (companyId) => {
+  if (!companyId) return false;
+  const { data } = await supabase
+    .from('companies').select('status').eq('id', companyId).maybeSingle();
+  return data?.status === 'suspended';
+};
+
 /** Connexion Supabase : renvoie null si l'identifiant n'est pas un e-mail. */
 const supabaseLogin = async (email, password) => {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -85,6 +99,14 @@ const supabaseLogin = async (email, password) => {
     });
   }
 
+  if (await isCompanySuspended(profile.company_id)) {
+    await supabase.auth.signOut();
+    const message = 'Entreprise suspendue. Contactez votre administrateur.';
+    throw Object.assign(new Error(message), {
+      response: { status: 401, data: { message } },
+    });
+  }
+
   // Horodatage de connexion : alimente le suivi d'activité par entreprise.
   // Volontairement sans await — un échec ici ne doit pas retarder l'entrée.
   import('./operationsService')
@@ -97,7 +119,8 @@ const supabaseLogin = async (email, password) => {
 // ─────────────────────────────────────────────────────────────
 // MOCK DATA  (remove this block once a real server exists)
 // ─────────────────────────────────────────────────────────────
-const MOCK_USERS = [
+// Comptes de démonstration : absents des versions de production.
+const MOCK_USERS = import.meta.env.DEV ? [
   { id: 1, username: 'admin',     password: '1234', name: 'Administrateur',    role: 'ceo' },
   { id: 2, username: 'manager',   password: '1234', name: 'Manager Principal', role: 'manager' },
   { id: 3, username: 'caisse1',   password: '1234', name: 'Caissière Magasin 1', role: 'cashier' },
@@ -105,7 +128,7 @@ const MOCK_USERS = [
   { id: 5, username: 'ceo',       password: '1234', name: 'Directeur Général',  role: 'ceo' },
   { id: 6, username: 'comptable', password: '1234', name: 'Comptable',          role: 'accountant' },
   { id: 7, username: 'lucie',     password: '1234', name: 'Lucie',              role: 'cashier' },
-];
+] : [];
 
 const simulateDelay = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 // ─────────────────────────────────────────────────────────────
@@ -149,6 +172,14 @@ export const loginRequest = async (username, password) => {
   }
 
   // ── Mock (no server yet) ──
+  // Comptes de démonstration (mot de passe « 1234 ») : uniquement en
+  // développement. En production, ils ouvraient l'interface à n'importe qui.
+  if (!import.meta.env.DEV) {
+    const error = new Error('Identifiants incorrects.');
+    error.response = { status: 401, data: { message: 'Identifiants incorrects.' } };
+    throw error;
+  }
+
   await simulateDelay();
   const user = MOCK_USERS.find(
     (u) => u.username === cleanUsername && u.password === cleanPassword
@@ -171,6 +202,10 @@ export const logoutRequest = async () => {
   // Le prochain compte connecté n'appartient pas forcément à la même
   // entreprise : garder l'identifiant en mémoire écrirait chez le voisin.
   forgetCompany();
+  // Le cache hors ligne (clients, catalogue, magasins) n'appartient qu'à la
+  // session qui l'a rempli : le prochain utilisateur du poste ne doit pas le
+  // lire. La file des ventes non synchronisées, elle, est conservée.
+  await clearCache();
   // La session Supabase doit être fermée même si l'API historique répond mal.
   if (isSupabaseConfigured) {
     try { await supabase.auth.signOut(); } catch { /* session déjà close */ }
@@ -194,6 +229,14 @@ export const fetchCurrentUser = async () => {
     if (session?.user) {
       const { data: profile } = await supabase
         .from('profiles').select('*').eq('id', session.user.id).single();
+      // Désactivé ou suspendu depuis la dernière connexion : la session
+      // restaurée ne doit pas rouvrir l'application.
+      if (profile && (profile.is_active === false || await isCompanySuspended(profile.company_id))) {
+        try { await supabase.auth.signOut(); } catch { /* session déjà close */ }
+        localStorage.removeItem('auth_user');
+        localStorage.removeItem('auth_token');
+        throw Object.assign(new Error('Accès révoqué'), { response: { status: 401 } });
+      }
       if (profile) return toAppUser(session.user, profile);
     }
   }

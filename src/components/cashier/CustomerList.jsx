@@ -13,6 +13,7 @@ import { Button, ConfigProvider, DatePicker, InputNumber, Segmented, Select, Tag
 import frFR from 'antd/locale/fr_FR';
 import dayjs from 'dayjs';
 import 'dayjs/locale/fr';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 dayjs.locale('fr');
 const { RangePicker } = DatePicker;
@@ -181,7 +182,7 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
     <!DOCTYPE html>
     <html>
       <head>
-        <title>${txn.reference || 'Reçu'}</title>
+        <title>${escapeHtml(txn.reference || 'Reçu')}</title>
         <style>
           @page { margin: 5mm; size: A5 landscape; }
           body { 
@@ -219,20 +220,20 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
       <body>
         ${cancelled ? `
           <div style="border: 2px dashed #dc2626; background: #fef2f2; color: #dc2626; text-align: center; font-weight: 900; font-size: 12px; padding: 6px 10px; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px;">
-            ⚠ REÇU DE DÉPÔT ANNULÉ ${txn.cancelledBy ? `— PAR ${txn.cancelledBy}` : ''}
+            ⚠ REÇU DE DÉPÔT ANNULÉ ${txn.cancelledBy ? `— PAR ${escapeHtml(txn.cancelledBy)}` : ''}
           </div>
         ` : ''}
         <table class="header-table">
           <tbody>
             <tr>
               <td style="width: 55%; border-right: 1px solid #000; padding-right: 12px;">
-                <div style="font-weight: bold; font-size: 13px;">${companySettings?.name || 'GROUPE T. GRAND ZAO INTER SARL'}</div>
-                <div style="font-size: 9.5px; margin-top: 1px;">${companySettings?.activity || 'COMMERCE GENERAL ET PRESTATION DE SERVICES'}</div>
-                <div style="font-size: 9.5px; margin-top: 1px; font-weight: bold;">${agencyName}</div>
-                <div style="font-size: 9.5px; margin-top: 1px;">TEL : ${companySettings?.phones || '659 146 882 / 672 126 507'}</div>
+                <div style="font-weight: bold; font-size: 13px;">${escapeHtml(companySettings?.name || 'GROUPE T. GRAND ZAO INTER SARL')}</div>
+                <div style="font-size: 9.5px; margin-top: 1px;">${escapeHtml(companySettings?.activity || 'COMMERCE GENERAL ET PRESTATION DE SERVICES')}</div>
+                <div style="font-size: 9.5px; margin-top: 1px; font-weight: bold;">${escapeHtml(agencyName)}</div>
+                <div style="font-size: 9.5px; margin-top: 1px;">TEL : ${escapeHtml(companySettings?.phones || '659 146 882 / 672 126 507')}</div>
                 <div style="font-size: 9px; margin-top: 3px; display: flex; gap: 24px;">
-                  <span>NIU : ${companySettings?.ncc || 'M042318164160W'}</span>
-                  <span style="margin-left: 20px;">RCC : ${companySettings?.rccm || '1391CH/N°94C1175/71994'}</span>
+                  <span>NIU : ${escapeHtml(companySettings?.ncc || 'M042318164160W')}</span>
+                  <span style="margin-left: 20px;">RCC : ${escapeHtml(companySettings?.rccm || '1391CH/N°94C1175/71994')}</span>
                 </div>
               </td>
               <td style="padding-left: 12px;">
@@ -243,12 +244,12 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
                 <div>
                   <strong>Client:</strong>
                   <span style="margin-left: 8px; font-weight: bold; font-size: 11px;">
-                    ${customer.name}
+                    ${escapeHtml(customer.name)}
                   </span>
                 </div>
                 ${customer.phone ? `
                   <div style="font-size: 9px; margin-top: 2px;">
-                    Tél: ${customer.phone}
+                    Tél: ${escapeHtml(customer.phone)}
                   </div>
                 ` : ''}
               </td>
@@ -263,11 +264,11 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
                 <span style="font-weight: bold; font-style: italic; font-size: 16px;">${documentTitle}</span>
               </td>
               <td style="width: 35%;">
-                <span style="font-weight: bold; font-size: 11px;">N° : ${txn.reference || 'DEP'}</span>
+                <span style="font-weight: bold; font-size: 11px;">N° : ${escapeHtml(txn.reference || 'DEP')}</span>
               </td>
               <td style="width: 35%;">
                 <span style="font-weight: bold;">Caisse : </span>
-                <span style="font-size: 10px;">${txn.cashier || 'Caissier'}</span>
+                <span style="font-size: 10px;">${escapeHtml(txn.cashier || 'Caissier')}</span>
               </td>
             </tr>
           </tbody>
@@ -285,7 +286,7 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
           </thead>
           <tbody>
             <tr>
-              <td style="border-right: 1px solid #ddd;">${txn.reference || 'DEP'}</td>
+              <td style="border-right: 1px solid #ddd;">${escapeHtml(txn.reference || 'DEP')}</td>
               <td style="border-right: 1px solid #ddd; font-weight: bold;">
                 ${(isDeposit ? 'DÉPÔT SUR COMPTE CLIENT' : 'REMBOURSEMENT COMPTE CLIENT')}
               </td>
@@ -308,7 +309,7 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
                 <div style="border-top: 1px dashed #ddd; padding-top: 4px; color: #333;">
                   <strong>Solde avant:</strong> ${soldeAvant.toLocaleString('fr-FR')} FCFA &nbsp;&nbsp;|&nbsp;&nbsp; 
                   <strong>Nouveau solde:</strong> ${soldeApres.toLocaleString('fr-FR')} FCFA
-                  ${isDeposit ? `&nbsp;&nbsp;|&nbsp;&nbsp; <strong>Mode:</strong> ${txn.method || 'Espèces'}` : ''}
+                  ${isDeposit ? `&nbsp;&nbsp;|&nbsp;&nbsp; <strong>Mode:</strong> ${escapeHtml(txn.method || 'Espèces')}` : ''}
                 </div>
               </td>
               <td style="text-align: right; font-weight: bold; font-size: 10px; border-left: 1px solid #000; width: 22%; padding-top: 8px;">
@@ -796,10 +797,10 @@ const CustomerList = () => {
       return `
         <tr>
           <td style="text-align:center;">${idx + 1}</td>
-          <td style="font-family:monospace;font-weight:800;">${dep.reference || `DEP-${dep.id}`}</td>
+          <td style="font-family:monospace;font-weight:800;">${escapeHtml(dep.reference || `DEP-${dep.id}`)}</td>
           <td>${new Date(dep.date).toLocaleDateString('fr-FR')}</td>
-          <td><strong>${dep.customerName || cust?.name || 'Client'}</strong>${(dep.customerPhone || cust?.phone) ? `<br/><span style="font-size:10px;color:#475569;">${dep.customerPhone || cust?.phone}</span>` : ''}</td>
-          <td>${dep.cashier || '—'}<br/><span style="font-size:10px;color:#475569;">${storeName}</span></td>
+          <td><strong>${escapeHtml(dep.customerName || cust?.name || 'Client')}</strong>${(dep.customerPhone || cust?.phone) ? `<br/><span style="font-size:10px;color:#475569;">${escapeHtml(dep.customerPhone || cust?.phone)}</span>` : ''}</td>
+          <td>${escapeHtml(dep.cashier || '—')}<br/><span style="font-size:10px;color:#475569;">${escapeHtml(storeName)}</span></td>
           <td style="text-align:center;">${statusLabel}</td>
           <td style="text-align:right;">${formatPrice(depAmt)}</td>
           <td style="text-align:right;color:#1d4ed8;">${formatPrice(usedAmt)}</td>
@@ -830,7 +831,7 @@ const CustomerList = () => {
         <body>
           ${printHeaderHtml(companySettings, { title: 'FACTURES DÉPÔTS À SOLDE ACTIF' })}
           <div class="meta-bar">
-            <span><strong>${periodText}</strong>${searchTerm ? ` · Filtre : "${searchTerm}"` : ''}</span>
+            <span><strong>${periodText}</strong>${searchTerm ? ` · Filtre : "${escapeHtml(searchTerm)}"` : ''}</span>
             <span>Édité le ${new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</span>
           </div>
           <div class="kpis">

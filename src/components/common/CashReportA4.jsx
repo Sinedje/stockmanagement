@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { formatPrice, useStore } from '../../context/StoreContext';
 import { buildCreditReferencesByInvoiceMap } from '../../utils/businessRules';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 const toLocalDateKey = (val) => {
   if (!val) return '';
@@ -41,7 +42,7 @@ export const printCashReportElement = (elementId, docTitle = 'Bilan de Caisse A4
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <title>${docTitle}</title>
+    <title>${escapeHtml(docTitle)}</title>
     <style>
       @page {
         size: A4 portrait;

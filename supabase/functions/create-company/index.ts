@@ -60,8 +60,8 @@ Deno.serve(async (req) => {
     // Filtré sur l'appelant : la RLS du superadmin lui montre tous les profils,
     // et un .single() sans filtre échoue dès qu'il y en a plus d'un.
     const { data: me } = await asCaller
-      .from('profiles').select('role').eq('id', caller.id).single();
-    if (me?.role !== 'superadmin') return json({ error: 'Réservé au superadmin' }, 403);
+      .from('profiles').select('role, is_active').eq('id', caller.id).single();
+    if (me?.role !== 'superadmin' || !me?.is_active) return json({ error: 'Réservé au superadmin' }, 403);
 
     const { company, admin } = await req.json();
     if (!company?.name || !company?.slug) return json({ error: 'Nom et identifiant requis' }, 400);
