@@ -136,6 +136,7 @@ import { themeConfig } from './theme';
 import { useStore } from './context/StoreContext';
 import { I18nProvider } from './i18n/I18nContext';
 import UpdatePrompt from './offline/UpdatePrompt';
+import RouteMeta from './seo/RouteMeta';
 
 // Theme wrapper still uses StoreContext for the dark/light toggle
 const ThemeAppWrapper = () => {
@@ -197,6 +198,7 @@ const ThemeAppWrapper = () => {
     >
       <I18nProvider language={language} onChangeLanguage={handleLanguageChange}>
         <Router>
+          <RouteMeta />
           <NotificationsProvider>
             <AppRoutes />
             <UpdatePrompt />

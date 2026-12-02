@@ -20,7 +20,7 @@ const AuthLayout = ({ children, title, subtitle }) => (
             <AppstoreOutlined />
           </span>
           <span className="login-brand-text">
-            <span className="login-title">{title || 'Stock Expert'}</span>
+            <h1 className="login-title">{title || 'Stock Expert'}</h1>
             <span className="login-tagline">Gestion de stock et de caisse</span>
           </span>
         </div>

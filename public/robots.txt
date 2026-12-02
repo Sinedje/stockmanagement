@@ -1,0 +1,23 @@
+# Stock Expert — seules les pages publiques sont explorées.
+# L'application et les pages de connexion propres à chaque entreprise
+# (/<lien>) restent hors des moteurs de recherche : elles afficheraient le nom
+# d'un client. La règle la plus longue l'emporte : les Allow ci-dessous
+# passent avant le Disallow général.
+
+User-agent: *
+Allow: /$
+Allow: /login$
+Allow: /mentions-legales$
+Allow: /confidentialite$
+Allow: /conditions$
+# Fichiers nécessaires pour afficher ces pages
+Allow: /assets/
+Allow: /favicon.svg$
+Allow: /icons.svg$
+Allow: /og-image.png$
+Allow: /apple-touch-icon.png$
+Allow: /manifest.webmanifest$
+Allow: /sitemap.xml$
+Disallow: /
+
+Sitemap: https://www.stock-expart.com/sitemap.xml

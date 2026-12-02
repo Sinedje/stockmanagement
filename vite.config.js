@@ -57,6 +57,11 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
+        // Fichiers destinés aux moteurs et aux aperçus de partage : ouverts
+        // directement, ils doivent s'afficher, pas l'application. Et l'image
+        // de partage n'a rien à faire dans le cache hors ligne des caisses.
+        navigateFallbackDenylist: [/^\/(robots\.txt|sitemap\.xml|og-image\.png)$/],
+        globIgnores: ['**/og-image.png'],
 
         runtimeCaching: [
           {
