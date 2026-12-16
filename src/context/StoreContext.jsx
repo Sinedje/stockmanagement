@@ -63,6 +63,7 @@ export const StoreProvider = ({ children }) => {
   // Paramètres globaux de l'entreprise
   // Vrai lorsque l'écran s'appuie sur le cache local plutôt que sur le serveur.
   const [usingCachedData, setUsingCachedData] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   const [companySettings, setCompanySettings] = useState({
     name: 'FEU FLAMENCO',
@@ -170,8 +171,14 @@ export const StoreProvider = ({ children }) => {
       if (servedFromCache) {
         console.warn('Serveur injoignable : catalogue et magasins restitués depuis le cache local.');
         setUsingCachedData(true);
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          hasSupabaseSession().then((live) => {
+            if (!live) setSessionExpired(true);
+          }).catch(() => {});
+        }
       } else {
         setUsingCachedData(false);
+        setSessionExpired(false);
       }
       const storesData = get(0);
       if (storesData) {
@@ -236,7 +243,11 @@ export const StoreProvider = ({ children }) => {
     if (!silent) setIsSyncing(true);
     try {
       const live = await hasSupabaseSession();
-      if (!live) return;
+      if (!live) {
+        setSessionExpired(true);
+        return;
+      }
+      setSessionExpired(false);
       const results = await Promise.allSettled([
         fetchStores(),
         fetchProducts(),
@@ -2324,6 +2335,7 @@ export const StoreProvider = ({ children }) => {
     companySettings, updateCompanySettings,
     liveStatus,
     usingCachedData,
+    sessionExpired,
     lastSyncedAt,
     isSyncing,
     syncAllData,
