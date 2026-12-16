@@ -19,6 +19,63 @@ export const estimateProfit = (revenue) => revenue * ESTIMATED_MARGIN_RATE;
 export const ESTIMATED_MARGIN_LABEL = `${Math.round(ESTIMATED_MARGIN_RATE * 100)}%`;
 
 /**
+ * Calcule la marge brute réelle d'un ensemble de ventes commerciales :
+ *   Marge brute = Ventes nettes (après remises) − Coûts d'achat réels des articles vendus
+ * Gère aussi les factures de retour / avoir (montants et quantités négatifs).
+ */
+export const computeGrossMargin = (sales = [], products = []) => {
+  const byId = new Map();
+  const byStoreName = new Map();
+  const byName = new Map();
+
+  for (const p of products || []) {
+    if (!p) continue;
+    const cost = Number(p.cost) || 0;
+    if (p.id != null) byId.set(String(p.id), cost);
+    if (p._id != null) byId.set(String(p._id), cost);
+    if (p.name) {
+      const nameKey = String(p.name).trim().toLowerCase();
+      if (p.storeId != null) byStoreName.set(`${p.storeId}:${nameKey}`, cost);
+      if (!byName.has(nameKey) || cost > 0) byName.set(nameKey, cost);
+    }
+  }
+
+  let totalRevenue = 0;
+  let totalCostOfGoods = 0;
+
+  for (const sale of sales || []) {
+    if (!sale || sale.status === 'cancelled') continue;
+    totalRevenue += Number(sale.total || 0);
+    const isReturn = sale.type === 'return';
+
+    for (const item of sale.items || []) {
+      const rawQty = Number(item.quantity || 0);
+      const signedQty = isReturn ? -Math.abs(rawQty) : rawQty;
+      let unitCost = Number(item.cost);
+      if (!Number.isFinite(unitCost) || unitCost <= 0) {
+        const pid = item.productId ?? item.id;
+        const nameKey = item.name ? String(item.name).trim().toLowerCase() : '';
+        const itemStore = item.storeId ?? sale.storeId;
+        if (pid != null && byId.has(String(pid))) {
+          unitCost = byId.get(String(pid));
+        } else if (nameKey && itemStore != null && byStoreName.has(`${itemStore}:${nameKey}`)) {
+          unitCost = byStoreName.get(`${itemStore}:${nameKey}`);
+        } else if (nameKey && byName.has(nameKey)) {
+          unitCost = byName.get(nameKey);
+        } else {
+          unitCost = 0;
+        }
+      }
+      totalCostOfGoods += unitCost * signedQty;
+    }
+  }
+
+  const grossMargin = totalRevenue - totalCostOfGoods;
+  const marginRate = totalRevenue > 0 ? (grossMargin / totalRevenue) * 100 : 0;
+  return { grossMargin, totalRevenue, totalCostOfGoods, marginRate };
+};
+
+/**
  * Calcule le statut réel de livraison d'une facture à partir de ses articles.
  * Source de vérité unique pour éviter tout décalage d'affichage après une sortie de stock.
  * Retourne : 'delivered' | 'partially_delivered' | 'pending'

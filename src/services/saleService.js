@@ -3,7 +3,7 @@
  * All sales, invoices, expenses, versements and returns API calls.
  */
 import api from './api';
-import { hasSupabaseSession, fetchSales as sbSales, fetchExpenses as sbExpenses, fetchVersements as sbVersements, fetchCashReports as sbCashReports, createCashReport as sbCreateCashReport, createExpense as sbCreateExpense, deleteExpense as sbDeleteExpense, createVersement as sbCreateVersement, deleteVersement as sbDeleteVersement, createSale as sbCreateSale, cancelSale as sbCancelSale, recordPayment as sbRecordPayment, deliverPartial as sbDeliverPartial, processReturn as sbProcessReturn } from './supabaseData';
+import { hasSupabaseSession, fetchSales as sbSales, fetchExpenses as sbExpenses, fetchVersements as sbVersements, fetchCashReports as sbCashReports, createCashReport as sbCreateCashReport, createExpense as sbCreateExpense, deleteExpense as sbDeleteExpense, createVersement as sbCreateVersement, deleteVersement as sbDeleteVersement, createSale as sbCreateSale, cancelSale as sbCancelSale, recordPayment as sbRecordPayment, deliverPartial as sbDeliverPartial, repatriateSaleItems as sbRepatriateSaleItems, assignPreorderToStore as sbAssignPreorderToStore, processReturn as sbProcessReturn } from './supabaseData';
 
 const simulateDelay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
@@ -85,6 +85,22 @@ export const deliverPartial = async (saleId, storeId, deliveries) => {
   }
   await simulateDelay();
   return { saleId, storeId, deliveries };
+};
+
+export const repatriateSaleItems = async (saleId, payload) => {
+  if (await hasSupabaseSession()) return sbRepatriateSaleItems(saleId, payload);
+  if (import.meta.env.VITE_API_URL) {
+    const response = await api.patch(`/sales/${saleId}/repatriate`, payload);
+    return response.data;
+  }
+  await simulateDelay();
+  return { saleId, ...payload };
+};
+
+export const assignPreorderToStore = async (saleId, itemId, payload) => {
+  if (await hasSupabaseSession()) return sbAssignPreorderToStore(saleId, itemId, payload);
+  await simulateDelay();
+  return { saleId, itemId, ...payload };
 };
 
 export const unlockDelivery = async (saleId) => {

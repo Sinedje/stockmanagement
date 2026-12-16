@@ -6,25 +6,49 @@ import { useSales } from '../../hooks';
 import { getEffectiveDeliveryStatus } from '../../utils/businessRules';
 import ReceiptView from '../cashier/ReceiptView';
 import SearchComponent from '../common/SearchComponent';
-import { EyeOutlined, FileDoneOutlined } from '@ant-design/icons';
+import DateField from '../common/DateField';
+import SalesHistoryExportModal from '../common/SalesHistoryExportModal';
+import { DownloadOutlined, EyeOutlined, FileDoneOutlined } from '@ant-design/icons';
 import { Button, Tag } from 'antd';
+
+const parseStart = (ymd) => {
+  if (!ymd) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  return y && m && d ? new Date(y, m - 1, d, 0, 0, 0, 0) : null;
+};
+
+const parseEnd = (ymd) => {
+  if (!ymd) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  return y && m && d ? new Date(y, m - 1, d, 23, 59, 59, 999) : null;
+};
 
 const TransactionsTable = () => {
   const t = useT();
-  const { sales } = useSales();
+  const { sales, allSales = [] } = useSales();
   const [search, setSearch] = useState('');
   const [filterMethod, setFilterMethod] = useState('Tous');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [showExportModal, setShowExportModal] = useState(false);
   const [selectedTransactionId, setSelectedTransactionId] = useState(null);
 
+  const sourceSales = allSales.length > 0 ? allSales : sales;
+
   const selectedTransaction = useMemo(
-    () => sales.find((s) => String(s.id) === String(selectedTransactionId)) || null,
-    [sales, selectedTransactionId]
+    () => sourceSales.find((s) => String(s.id) === String(selectedTransactionId)) || null,
+    [sourceSales, selectedTransactionId]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return sales
+    const from = parseStart(startDate);
+    const to = parseEnd(endDate);
+    return sourceSales
       .filter(s => {
+        const dt = new Date(s.date);
+        if (from && dt < from) return false;
+        if (to && dt > to) return false;
         const matchSearch = !q ||
           (s.cashier || '').toLowerCase().includes(q) ||
           (s.customerName || '').toLowerCase().includes(q) ||
@@ -35,7 +59,7 @@ const TransactionsTable = () => {
         return matchSearch && matchMethod;
       })
       .sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [sales, search, filterMethod]);
+  }, [sourceSales, search, filterMethod, startDate, endDate]);
 
   const totalFiltered = filtered.reduce((s, sale) => s + (sale.status === 'cancelled' ? 0 : (sale.total || 0)), 0);
 
@@ -106,31 +130,61 @@ const TransactionsTable = () => {
 
   return (
     <div className="animate-fade-in space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white/5 p-6 rounded-2xl border border-white/5">
-        <SearchComponent
-          placeholder={t('s.rechercher_une_transaction')}
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          width="100%"
-          className="max-w-md"
-        />
-        <div className="flex p-1 bg-black/20 rounded-xl border border-white/5">
-          {['Tous', 'Espèces', 'Carte'].map(m => (
-            <button
-              key={m}
-              className={`
-                px-5 py-2 rounded-lg text-[0.8rem] font-bold transition-all duration-200
-                ${filterMethod === m
-                  ? 'bg-primary text-white shadow-lg shadow-primary/20'
-                  : 'text-text-secondary hover:text-text-primary hover:bg-white/5'}
-              `}
-              onClick={() => setFilterMethod(m)}
+      <div className="bg-white/5 p-6 rounded-2xl border border-white/5 space-y-3">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <SearchComponent
+            placeholder={t('s.rechercher_une_transaction')}
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            width="100%"
+            className="max-w-md"
+          />
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Button
+              type="primary"
+              icon={<DownloadOutlined />}
+              onClick={() => setShowExportModal(true)}
             >
-              {m}
-            </button>
-          ))}
+              Exporter Ventes (Excel / PDF)
+            </Button>
+            <div className="flex p-1 bg-black/20 rounded-xl border border-white/5">
+              {['Tous', 'Espèces', 'Carte'].map(m => (
+                <button
+                  key={m}
+                  className={`
+                    px-5 py-2 rounded-lg text-[0.8rem] font-bold transition-all duration-200
+                    ${filterMethod === m
+                      ? 'bg-primary text-white shadow-lg shadow-primary/20'
+                      : 'text-text-secondary hover:text-text-primary hover:bg-white/5'}
+                  `}
+                  onClick={() => setFilterMethod(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <span className="text-xs text-text-muted">Plage de dates — Du</span>
+          <DateField value={startDate} onChange={setStartDate} placeholder="Date début" />
+          <span className="text-xs text-text-muted">au</span>
+          <DateField value={endDate} onChange={setEndDate} placeholder="Date fin" />
+          {(startDate || endDate) && (
+            <Button size="small" onClick={() => { setStartDate(''); setEndDate(''); }}>
+              Toutes dates
+            </Button>
+          )}
         </div>
       </div>
+
+      <SalesHistoryExportModal
+        open={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        defaultStartDate={startDate || null}
+        defaultEndDate={endDate || null}
+      />
 
       <div className="flex gap-4">
         <div className="flex-1 p-4 bg-primary/5 border border-primary/20 rounded-xl">

@@ -1,4 +1,5 @@
 import { useT } from '../../i18n/I18nContext';
+import { isCancellationExpired } from '../../utils/cancellationPolicy';
 import Modal from '../common/Modal';
 import React, { useState } from 'react';
 import { formatPrice } from '../../context/StoreContext';
@@ -1020,7 +1021,7 @@ const CustomerList = () => {
                 const usedAmt = Number(txn.usedAmount || 0);
                 const remAmt = txn.remainingAmount !== undefined ? Number(txn.remainingAmount) : depAmt;
                 const pctUsed = depAmt > 0 ? Math.min(100, Math.round((usedAmt / depAmt) * 100)) : 0;
-                const canCancelThisDeposit = isDepositRow && !cancelled && !isReadOnlyRole && (Number(activeCustomer.balance) || 0) >= depAmt;
+                const canCancelThisDeposit = isDepositRow && !cancelled && !isReadOnlyRole && !isCancellationExpired(txn) && (Number(activeCustomer.balance) || 0) >= depAmt;
 
                 return (
                   <div

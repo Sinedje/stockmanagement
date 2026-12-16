@@ -50,6 +50,7 @@ export const useSectionRoute = (sections, fallback) => {
 export const DEFAULT_SECTION = {
   superadmin: 'companies',
   ceo: 'strategic',
+  admin: 'strategic',
   manager: 'dashboard',
   accountant: 'summary',
   storekeeper: 'deliveries',

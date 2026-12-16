@@ -3,15 +3,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Tag, Select } from 'antd';
 import { formatPrice } from '../../context/StoreContext';
-import { estimateProfit, ESTIMATED_MARGIN_LABEL, getEffectiveDeliveryStatus } from '../../utils/businessRules';
+import { computeGrossMargin, getEffectiveDeliveryStatus } from '../../utils/businessRules';
 import { useSales, useStores, useUsers, useSettings } from '../../hooks';
+import { useAuth } from '../../context/AuthContext';
 import StatsCard from '../common/StatsCard';
 import Modal from '../common/Modal';
 import ReceiptView from '../cashier/ReceiptView';
+import LegacyReceivableModal from '../manager/LegacyReceivableModal';
 import { printHeaderHtml } from '../common/PrintHeader';
 import Widget, { WidgetRow, makeNavigator } from '../common/Widget';
 import DateField from '../common/DateField';
-import { BankOutlined, CalendarOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DollarOutlined, EyeOutlined, FileTextOutlined, InboxOutlined, PrinterOutlined, ProjectOutlined, RiseOutlined, SearchOutlined, ShopOutlined, UserOutlined, WarningOutlined } from '@ant-design/icons';
+import SalesHistoryExportModal from '../common/SalesHistoryExportModal';
+import { BankOutlined, CalendarOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DollarOutlined, DownloadOutlined, EyeOutlined, FileTextOutlined, InboxOutlined, PlusCircleOutlined, PrinterOutlined, ProjectOutlined, RiseOutlined, SearchOutlined, ShopOutlined, UserOutlined, WalletOutlined, WarningOutlined } from '@ant-design/icons';
 
 const toTodayYmd = () => {
   const now = new Date();
@@ -38,8 +41,10 @@ const parseLocalEnd = (ymd) => {
 
 const CEODashboardHome = ({ onNavigate, availableTabs }) => {
   const t = useT();
+  const { currentUser } = useAuth();
+  const canAddLegacyReceivable = ['ceo', 'admin', 'manager'].includes(currentUser?.role);
   const go = makeNavigator(onNavigate, availableTabs);
-  const { allSales, versements } = useSales();
+  const { allSales, versements, expenses = [] } = useSales();
   const { stores } = useStores();
   const { allCashierProducts, users = [], staffWithCodes = [] } = useUsers();
   const { companySettings } = useSettings();
@@ -53,6 +58,11 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
   const [receivablesSearch, setReceivablesSearch] = useState('');
   const [receivablesStoreFilter, setReceivablesStoreFilter] = useState('all');
   const [selectedReceivableSaleId, setSelectedReceivableSaleId] = useState(null);
+  const [showExpensesModal, setShowExpensesModal] = useState(false);
+  const [expensesStoreFilter, setExpensesStoreFilter] = useState('all');
+  const [expensesSearch, setExpensesSearch] = useState('');
+  const [showSalesExportModal, setShowSalesExportModal] = useState(false);
+  const [showLegacyReceivableModal, setShowLegacyReceivableModal] = useState(false);
 
   // Modale : fermeture au clavier et blocage du défilement de l'arrière-plan.
   useEffect(() => {
@@ -90,12 +100,81 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
     return (!range.from || d >= range.from) && (!range.to || d <= range.to);
   }), [versements, range]);
 
+  const validExpenses = useMemo(() => (expenses || []).filter(e => {
+    const d = new Date(e.date || e.createdAt);
+    return (!range.from || d >= range.from) && (!range.to || d <= range.to);
+  }), [expenses, range]);
+
   // --- Indicateurs globaux ---
+  const { grossMargin: globalGrossMargin, marginRate: globalMarginRate } = useMemo(
+    () => computeGrossMargin(commercialSales, allCashierProducts),
+    [commercialSales, allCashierProducts]
+  );
   const globalRevenue = commercialSales.reduce((sum, s) => sum + s.total, 0);
-  const globalEstimatedProfit = estimateProfit(globalRevenue);
   const globalOwed = validSales.reduce((sum, s) => sum + (s.amountDue || 0), 0);
   const globalStockValue = allCashierProducts.reduce((sum, p) => sum + (p.cost * p.stock), 0);
   const globalVersements = validVersements.reduce((sum, v) => sum + v.amount, 0);
+  const globalExpenses = validExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  // --- Détail des dépenses groupées par caisse ---
+  const expensesByCashier = useMemo(() => {
+    const cashierSource = staffWithCodes.length > 0 ? staffWithCodes : users;
+    const term = expensesSearch.trim().toLowerCase();
+
+    const filtered = validExpenses.filter(e => {
+      if (expensesStoreFilter !== 'all' && String(e.storeId) !== String(expensesStoreFilter)) {
+        return false;
+      }
+      if (term) {
+        const storeName = stores.find(st => String(st.id) === String(e.storeId))?.name || '';
+        return (
+          (e.cashier || '').toLowerCase().includes(term) ||
+          (e.label || '').toLowerCase().includes(term) ||
+          storeName.toLowerCase().includes(term)
+        );
+      }
+      return true;
+    });
+
+    const groups = new Map();
+    filtered.forEach(exp => {
+      const cName = exp.cashier || 'Non attribué';
+      const storeObj = stores.find(st => String(st.id) === String(exp.storeId));
+      const storeName = storeObj?.name || 'Magasin principal';
+      const key = `${cName}__${exp.storeId || ''}`;
+      if (!groups.has(key)) {
+        const matchedUser = cashierSource.find(u => u.name === cName);
+        groups.set(key, {
+          key,
+          cashier: cName,
+          code: matchedUser?.staffCode || '',
+          storeId: exp.storeId,
+          storeName,
+          total: 0,
+          items: [],
+        });
+      }
+      const grp = groups.get(key);
+      grp.total += Number(exp.amount || 0);
+      grp.items.push(exp);
+    });
+
+    return Array.from(groups.values())
+      .map(g => ({
+        ...g,
+        items: g.items.sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0)),
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [validExpenses, expensesStoreFilter, expensesSearch, stores, staffWithCodes, users]);
+
+  const filteredExpensesTotal = useMemo(
+    () => expensesByCashier.reduce((sum, g) => sum + g.total, 0),
+    [expensesByCashier]
+  );
+  const filteredExpensesCount = useMemo(
+    () => expensesByCashier.reduce((sum, g) => sum + g.items.length, 0),
+    [expensesByCashier]
+  );
 
   // --- Factures en créance (impayées ou partiellement payées) ---
   const receivableSales = useMemo(() => {
@@ -327,13 +406,51 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
               Toutes dates
             </button>
           )}
+          {canAddLegacyReceivable && (
+            <Button
+              size="small"
+              icon={<PlusCircleOutlined />}
+              onClick={() => setShowLegacyReceivableModal(true)}
+              className="font-bold text-xs"
+            >
+              + Ancienne créance
+            </Button>
+          )}
+          <Button
+            size="small"
+            type="primary"
+            icon={<DownloadOutlined />}
+            onClick={() => setShowSalesExportModal(true)}
+            className="font-bold text-xs"
+          >
+            Exporter Ventes (Excel / PDF)
+          </Button>
         </div>
       </div>
+
+      <SalesHistoryExportModal
+        open={showSalesExportModal}
+        onClose={() => setShowSalesExportModal(false)}
+        defaultStartDate={startDate}
+        defaultEndDate={endDate}
+      />
+
+      <LegacyReceivableModal
+        open={showLegacyReceivableModal}
+        onClose={() => setShowLegacyReceivableModal(false)}
+      />
 
       {/* Quatre indicateurs clés — le reste vit dans les pages dédiées */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <StatsCard icon={DollarOutlined} label={t('s.chiffre_d_affaires')} value={formatPrice(globalRevenue)} accentColor="#10b981" />
-        <StatsCard icon={ProjectOutlined} label={`Bénéfice estimé (${ESTIMATED_MARGIN_LABEL})`} value={formatPrice(globalEstimatedProfit)} accentColor="#059669" />
+        <StatsCard
+          icon={ProjectOutlined}
+          label="Bénéfice (Marge brute)"
+          value={formatPrice(globalGrossMargin)}
+          accentColor="#059669"
+          changeDir={globalGrossMargin >= 0 ? 'up' : 'down'}
+          change={`Marge réelle : ${globalMarginRate.toFixed(1)} % (ventes − achats − remises)`}
+        />
         <StatsCard icon={InboxOutlined} label={t('s.valeur_du_stock')} value={formatPrice(globalStockValue)} accentColor="#8b5cf6" />
         <StatsCard
           icon={WarningOutlined}
@@ -347,7 +464,17 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
         />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <StatsCard
+          icon={WalletOutlined}
+          label="Dépenses (Toutes caisses)"
+          value={formatPrice(globalExpenses)}
+          accentColor="#f97316"
+          changeDir={globalExpenses > 0 ? 'down' : 'up'}
+          change={validExpenses.length > 0 ? `${validExpenses.length} dépense(s) · Détails par caisse →` : 'Aucune dépense · Voir →'}
+          onClick={() => setShowExpensesModal(true)}
+          title="Cliquer pour afficher le détail des dépenses par caisse"
+        />
         <StatsCard icon={BankOutlined} label={t('s.total_des_versements')} value={formatPrice(globalVersements)} accentColor="#3b82f6" />
         <StatsCard icon={BankOutlined} label={t('s.magasins')} value={stores.length} accentColor="#6366f1" />
       </div>
@@ -693,6 +820,143 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
                 </tbody>
               </table>
             </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Modale : Détail des dépenses par caisse ── */}
+      {showExpensesModal && (
+        <Modal
+          title="Détail des Dépenses par Caisse"
+          width={920}
+          onClose={() => setShowExpensesModal(false)}
+          footer={
+            <div className="flex justify-end w-full">
+              <Button onClick={() => setShowExpensesModal(false)}>Fermer</Button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {/* Résumé */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl p-3 bg-orange-500/10 border border-orange-500/25">
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                  Total des dépenses
+                </div>
+                <div className="text-lg font-black text-orange-600 dark:text-orange-400 mt-0.5">
+                  {formatPrice(filteredExpensesTotal)}
+                </div>
+              </div>
+              <div className="rounded-xl p-3 bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10">
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider text-text-muted">
+                  Caisses concernées
+                </div>
+                <div className="text-lg font-black text-text-heading mt-0.5">
+                  {expensesByCashier.length}
+                </div>
+              </div>
+              <div className="rounded-xl p-3 bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10">
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider text-text-muted">
+                  Opérations enregistrées
+                </div>
+                <div className="text-lg font-black text-text-heading mt-0.5">
+                  {filteredExpensesCount}
+                </div>
+              </div>
+            </div>
+
+            {/* Filtres */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[200px]">
+                <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
+                <input
+                  type="text"
+                  value={expensesSearch}
+                  onChange={(e) => setExpensesSearch(e.target.value)}
+                  placeholder="Rechercher par caisse, motif ou magasin..."
+                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-black/[0.03] dark:bg-white/[0.05] border border-black/10 dark:border-white/10 text-xs text-text-heading focus:outline-none focus:border-primary/50"
+                />
+              </div>
+              <Select
+                value={expensesStoreFilter}
+                onChange={setExpensesStoreFilter}
+                className="w-48"
+                options={[
+                  { value: 'all', label: 'Tous les magasins' },
+                  ...stores.map(st => ({ value: String(st.id), label: st.name })),
+                ]}
+              />
+            </div>
+
+            {/* Liste séparée par caisse */}
+            {expensesByCashier.length === 0 ? (
+              <div className="py-12 text-center text-text-muted text-sm font-semibold">
+                Aucune dépense enregistrée sur cette période.
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1 custom-scrollbar">
+                {expensesByCashier.map((grp) => (
+                  <div
+                    key={grp.key}
+                    className="rounded-xl border border-black/10 dark:border-white/10 overflow-hidden bg-bg-card"
+                  >
+                    <div className="px-4 py-2.5 bg-black/[0.03] dark:bg-white/[0.04] border-b border-black/5 dark:border-white/5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <UserOutlined className="text-orange-500" />
+                        {grp.code && (
+                          <span className="px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-600 dark:text-orange-400 font-black text-[0.65rem]">
+                            Caisse {grp.code}
+                          </span>
+                        )}
+                        <span className="font-bold text-sm text-text-heading">{grp.cashier}</span>
+                        <Tag color="default" className="m-0 text-[0.65rem] font-semibold">
+                          <ShopOutlined className="mr-1" />
+                          {grp.storeName}
+                        </Tag>
+                        <span className="text-[0.7rem] text-text-muted">
+                          ({grp.items.length} dépense{grp.items.length > 1 ? 's' : ''})
+                        </span>
+                      </div>
+                      <span className="font-black text-sm text-orange-600 dark:text-orange-400 tabular-nums">
+                        {formatPrice(grp.total)}
+                      </span>
+                    </div>
+
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-black/5 dark:border-white/5 text-[0.65rem] uppercase tracking-wider text-text-muted">
+                          <th className="text-left px-4 py-2 w-36">Date & Heure</th>
+                          <th className="text-left px-4 py-2">Motif / Description</th>
+                          <th className="text-right px-4 py-2 w-36">Montant</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {grp.items.map((exp, idx) => {
+                          const dt = new Date(exp.date || exp.createdAt || Date.now());
+                          return (
+                            <tr
+                              key={exp.id || idx}
+                              className="border-b last:border-b-0 border-black/5 dark:border-white/5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                            >
+                              <td className="px-4 py-2 text-text-muted whitespace-nowrap">
+                                {dt.toLocaleDateString('fr-FR')}{' '}
+                                {dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                              </td>
+                              <td className="px-4 py-2 font-medium text-text-heading">
+                                {exp.label || 'Dépense'}
+                              </td>
+                              <td className="px-4 py-2 text-right font-bold text-orange-600 dark:text-orange-400 tabular-nums whitespace-nowrap">
+                                {formatPrice(exp.amount)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </Modal>
       )}

@@ -13,6 +13,8 @@ import {
   processReturn as apiProcessReturn,
   deliverSale as apiDeliverSale,
   deliverPartial as apiDeliverPartial,
+  repatriateSaleItems as apiRepatriateSaleItems,
+  assignPreorderToStore as apiAssignPreorderToStore,
   unlockDelivery as apiUnlockDelivery,
   createExpense as apiCreateExpense,
   createVersement as apiCreateVersement,
@@ -23,6 +25,7 @@ import {
   deleteVersement as apiDeleteVersement,
 } from '../services/saleService';
 import { useStore } from '../context/StoreContext';
+import { assertCancellable } from '../utils/cancellationPolicy';
 import { enqueueSale } from '../offline/pendingSales';
 import { hasSupabaseSession } from '../services/supabaseData';
 
@@ -43,6 +46,8 @@ const useSales = () => {
     processReturn: storeProcessReturn,
     deliverSale: storeDeliverSale,
     deliverPartial: storeDeliverPartial,
+    repatriateSaleItems: storeRepatriateSaleItems,
+    assignPreorderToStore: storeAssignPreorderToStore,
     unlockDelivery: storeUnlockDelivery,
     expenses,
     addExpense: storeAddExpense,
@@ -147,13 +152,16 @@ const useSales = () => {
 
   const cancelSale = useCallback(async (saleId) => {
     setError(null);
+    // Sécurité : annulation interdite après 24 h
+    const target = (allSales || sales || []).find(s => String(s.id) === String(saleId));
+    assertCancellable(target);
     try {
       await apiCancelSale(saleId);
       storeCancelSale(saleId);
     } catch (err) {
       setError(err.message);
     }
-  }, [storeCancelSale]);
+  }, [storeCancelSale, allSales, sales]);
 
   const recordInvoicePayment = useCallback(async (saleId, amount, method) => {
     setError(null);
@@ -226,6 +234,50 @@ const useSales = () => {
       throw err;
     }
   }, [storeDeliverPartial, refreshProducts, refreshSales]);
+
+  const repatriateSaleItems = useCallback(async (saleId, payload) => {
+    setError(null);
+    try {
+      const enrichedPayload = {
+        ...payload,
+        performedBy: payload?.performedBy || currentUser?.name || 'Utilisateur',
+      };
+      storeRepatriateSaleItems(saleId, enrichedPayload);
+
+      if (await hasSupabaseSession()) {
+        await apiRepatriateSaleItems(saleId, enrichedPayload);
+        await Promise.all([
+          refreshProducts(),
+          refreshSales(),
+          refreshTransfers ? refreshTransfers() : Promise.resolve(),
+        ]);
+      }
+    } catch (err) {
+      console.error('Erreur repatriateSaleItems:', err);
+      setError(err.message);
+      await Promise.all([
+        refreshSales().catch(() => {}),
+        refreshProducts().catch(() => {}),
+      ]);
+      throw err;
+    }
+  }, [storeRepatriateSaleItems, currentUser, refreshProducts, refreshSales, refreshTransfers]);
+
+  const assignPreorderToStore = useCallback(async (saleId, itemId, payload) => {
+    setError(null);
+    try {
+      storeAssignPreorderToStore(saleId, itemId, payload);
+      if (await hasSupabaseSession()) {
+        await apiAssignPreorderToStore(saleId, itemId, payload);
+        await Promise.all([refreshProducts(), refreshSales()]);
+      }
+    } catch (err) {
+      console.error('Erreur assignPreorderToStore:', err);
+      setError(err.message);
+      await Promise.all([refreshSales().catch(() => {}), refreshProducts().catch(() => {})]);
+      throw err;
+    }
+  }, [storeAssignPreorderToStore, refreshProducts, refreshSales]);
 
   const unlockDelivery = useCallback(async (saleId) => {
     setError(null);
@@ -370,6 +422,8 @@ const useSales = () => {
     processReturn,
     deliverSale,
     deliverPartial,
+    repatriateSaleItems,
+    assignPreorderToStore,
     unlockDelivery,
     // Finance
     addExpense,

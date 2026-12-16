@@ -8,15 +8,20 @@ import { compareCategoriesByTileOrder, compareProductsByTileOrder } from '../../
 import { supabase } from '../../lib/supabase';
 import {
   AuditOutlined,
+  CalculatorOutlined,
   CheckCircleOutlined,
   DownloadOutlined,
   HistoryOutlined,
   InboxOutlined,
+  PictureOutlined,
   PrinterOutlined,
   ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import { message, Popconfirm, Tag, InputNumber } from 'antd';
+import { message, Popconfirm, Switch, Tag, InputNumber } from 'antd';
+import Modal from '../common/Modal';
+import StockValuationExportModal from './StockValuationExportModal';
+import { buildCompressedImageMap } from '../../utils/exportImages';
 
 const escapeHtml = (str) =>
   String(str ?? '')
@@ -38,6 +43,10 @@ const PhysicalInventory = () => {
   const [counts, setCounts] = useState({}); // { productId: physicalCount }
   const [isValidating, setIsValidating] = useState(false);
   const [isExportingHistory, setIsExportingHistory] = useState(false);
+  const [includeZeroStock, setIncludeZeroStock] = useState(false);
+  const [valuationModalOpen, setValuationModalOpen] = useState(false);
+  const [pendingExportFormat, setPendingExportFormat] = useState(null); // null | 'excel' | 'pdf'
+  const [isExportingSheet, setIsExportingSheet] = useState(false);
 
   const currentStore = stores.find(s => String(s.id) === String(activeStoreId));
 
@@ -69,6 +78,17 @@ const PhysicalInventory = () => {
       };
     });
   }, [sortedProducts, counts]);
+
+  // Données filtrées pour l'impression PDF et l'export Excel de la fiche d'inventaire :
+  // par défaut, les articles à stock 0 (physique et théorique) sont exclus pour éviter les pages inutiles.
+  const exportAuditData = useMemo(() => {
+    if (includeZeroStock) return auditData;
+    return auditData.filter(item =>
+      item.currentPhysical > 0 ||
+      item.currentTheoretical > 0 ||
+      (counts[item.id] !== undefined && counts[item.id] !== null && Number(counts[item.id]) > 0)
+    );
+  }, [auditData, includeZeroStock, counts]);
 
   const handleCountChange = (productId, val) => {
     setCounts(prev => ({ ...prev, [productId]: val }));
@@ -132,56 +152,56 @@ const PhysicalInventory = () => {
     }
   };
 
-  const handleExportExcel = async () => {
-    const ExcelJS = (await import('exceljs')).default || (await import('exceljs'));
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('Inventaire');
+  const handleExportExcel = async (withImages = false) => {
+    if (exportAuditData.length === 0) {
+      message.warning('Aucun article à exporter avec le filtre actuel.');
+      return;
+    }
 
-    worksheet.columns = [
-      { header: 'CATEGOR', key: 'category', width: 15 },
-      { header: 'DESCRIPTION', key: 'name', width: 40 },
-      { header: 'STOCK THEORIQUE', key: 'theoretical', width: 18 },
-      { header: 'STOCK PHYSIQUE', key: 'stock', width: 18 },
-      { header: t('s.vente'), key: 'vente', width: 15 },
-      { header: 'INVENTAIRE', key: 'inventaire', width: 15 },
-    ];
+    setIsExportingSheet(true);
+    try {
+      const ExcelJS = (await import('exceljs')).default || (await import('exceljs'));
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet('Inventaire');
 
-    const headerRow = worksheet.getRow(1);
-    headerRow.eachCell((cell, colNumber) => {
-      cell.font = { bold: true };
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      cell.border = {
-        top: { style: 'thin' },
-        left: { style: 'thin' },
-        bottom: { style: 'thin' },
-        right: { style: 'thin' },
-      };
-
-      if (colNumber > 1) {
-        cell.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: 'FFFFFF00' },
-        };
+      const imgMap = withImages
+        ? await buildCompressedImageMap(
+            exportAuditData.map(item => item.image || item.image_path || ''),
+            { size: 110, quality: 0.72 }
+          )
+        : new Map();
+      const excelImageIds = new Map();
+      if (withImages) {
+        imgMap.forEach((imgData, url) => {
+          excelImageIds.set(url, workbook.addImage({ base64: imgData.base64, extension: 'jpeg' }));
+        });
       }
-    });
 
-    worksheet.autoFilter = {
-      from: 'A1',
-      to: 'F1',
-    };
+      worksheet.columns = withImages
+        ? [
+            { header: 'PHOTO', key: 'photo', width: 11 },
+            { header: 'CATEGOR', key: 'category', width: 15 },
+            { header: 'DESCRIPTION', key: 'name', width: 40 },
+            { header: 'STOCK THEORIQUE', key: 'theoretical', width: 18 },
+            { header: 'STOCK PHYSIQUE', key: 'stock', width: 18 },
+            { header: t('s.vente'), key: 'vente', width: 15 },
+            { header: 'INVENTAIRE', key: 'inventaire', width: 15 },
+          ]
+        : [
+            { header: 'CATEGOR', key: 'category', width: 15 },
+            { header: 'DESCRIPTION', key: 'name', width: 40 },
+            { header: 'STOCK THEORIQUE', key: 'theoretical', width: 18 },
+            { header: 'STOCK PHYSIQUE', key: 'stock', width: 18 },
+            { header: t('s.vente'), key: 'vente', width: 15 },
+            { header: 'INVENTAIRE', key: 'inventaire', width: 15 },
+          ];
 
-    auditData.forEach(item => {
-      const row = worksheet.addRow({
-        category: item.category,
-        name: item.name,
-        theoretical: item.currentTheoretical,
-        stock: item.currentPhysical,
-        vente: '',
-        inventaire: counts[item.id] !== undefined ? item.count : '',
-      });
+      const offset = withImages ? 1 : 0;
 
-      row.eachCell((cell, colNumber) => {
+      const headerRow = worksheet.getRow(1);
+      headerRow.eachCell((cell, colNumber) => {
+        cell.font = { bold: true };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
         cell.border = {
           top: { style: 'thin' },
           left: { style: 'thin' },
@@ -189,31 +209,83 @@ const PhysicalInventory = () => {
           right: { style: 'thin' },
         };
 
-        if (colNumber === 2) {
-          cell.alignment = { horizontal: 'left' };
-        }
-        if (colNumber === 3 || colNumber === 4) {
-          cell.alignment = { horizontal: 'center' };
-          cell.font = { bold: true };
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
-        }
-        if (colNumber === 5 || colNumber === 6) {
-          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+        if (colNumber > 1 + offset) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFFFFF00' },
+          };
         }
       });
-    });
 
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
+      worksheet.autoFilter = {
+        from: 'A1',
+        to: withImages ? 'G1' : 'F1',
+      };
 
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Inventaire_${currentStore?.name || 'Magasin'}_${new Date().toLocaleDateString('fr-FR').replace(/\//g, '-')}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+      exportAuditData.forEach((item, idx) => {
+        const rowData = {
+          ...(withImages ? { photo: '' } : {}),
+          category: item.category,
+          name: item.name,
+          theoretical: item.currentTheoretical,
+          stock: item.currentPhysical,
+          vente: '',
+          inventaire: counts[item.id] !== undefined ? item.count : '',
+        };
+        const row = worksheet.addRow(rowData);
+        if (withImages) {
+          row.height = 44;
+          const url = item.image || item.image_path || '';
+          const imgId = url ? excelImageIds.get(url) : undefined;
+          if (imgId !== undefined) {
+            worksheet.addImage(imgId, {
+              tl: { col: 0.14, row: idx + 1 + 0.08 },
+              ext: { width: 48, height: 48 },
+            });
+          }
+        }
+
+        row.eachCell((cell, colNumber) => {
+          cell.border = {
+            top: { style: 'thin' },
+            left: { style: 'thin' },
+            bottom: { style: 'thin' },
+            right: { style: 'thin' },
+          };
+          cell.alignment = { ...(cell.alignment || {}), vertical: 'middle' };
+
+          if (colNumber === 2 + offset) {
+            cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: withImages };
+          }
+          if (colNumber === 3 + offset || colNumber === 4 + offset) {
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.font = { bold: true };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+          }
+          if (colNumber === 5 + offset || colNumber === 6 + offset) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+          }
+        });
+      });
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Inventaire_${currentStore?.name || 'Magasin'}${withImages ? '_AvecImages' : ''}_${new Date().toLocaleDateString('fr-FR').replace(/\//g, '-')}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      message.success('Fiche Excel téléchargée avec succès.');
+    } catch (err) {
+      message.error(`Erreur lors de l'export Excel : ${err.message}`);
+    } finally {
+      setIsExportingSheet(false);
+    }
   };
 
   const handleExportGlobalHistory = async () => {
@@ -339,131 +411,159 @@ const PhysicalInventory = () => {
     }
   };
 
-  // Impression PDF aérée : 42 lignes maximum par page A4 portrait (entre 40 et 44 lignes),
+  // Impression PDF aérée : 42 lignes maximum par page A4 portrait (22 lignes si photos incluses),
   // avec une hauteur de ligne confortable pour écrire facilement le comptage et des notes à la main.
-  const handlePrint = () => {
-    if (auditData.length === 0) {
-      message.warning('Aucun article à imprimer pour ce magasin.');
+  const handlePrint = async (withImages = false) => {
+    if (exportAuditData.length === 0) {
+      message.warning(
+        includeZeroStock
+          ? 'Aucun article à imprimer pour ce magasin.'
+          : 'Aucun article en stock (> 0) à imprimer. Activez « Inclure stock 0 » pour afficher tous les articles.'
+      );
       return;
     }
 
+    // Ouvre la fenêtre immédiatement dans le geste utilisateur pour éviter le bloqueur de popups
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       message.error("Impossible d'ouvrir la fenêtre PDF (vérifiez le bloqueur de popups).");
       return;
     }
 
-    const storeLabel = currentStore?.name || 'Magasin';
-    const cleanStore = storeLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const dateSlug = new Date().toISOString().slice(0, 10);
-    const dateFr = new Date().toLocaleDateString('fr-FR');
+    setIsExportingSheet(true);
+    try {
+      let imgMap = new Map();
+      if (withImages) {
+        printWindow.document.write(
+          '<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;padding:24px;">Compression des images en cours...</body></html>'
+        );
+        imgMap = await buildCompressedImageMap(
+          exportAuditData.map(item => item.image || item.image_path || ''),
+          { size: 110, quality: 0.72 }
+        );
+      }
 
-    const MAX_ROWS_PER_PAGE = 42;
-    const chunks = [];
-    for (let i = 0; i < auditData.length; i += MAX_ROWS_PER_PAGE) {
-      chunks.push(auditData.slice(i, i + MAX_ROWS_PER_PAGE));
-    }
+      const storeLabel = currentStore?.name || 'Magasin';
+      const cleanStore = storeLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dateSlug = new Date().toISOString().slice(0, 10);
+      const dateFr = new Date().toLocaleDateString('fr-FR');
 
-    const pagesHtml = chunks.map((chunk, pageIdx) => {
-      const baseOffset = pageIdx * MAX_ROWS_PER_PAGE;
-      const rowsHtml = chunk.map((item, rIdx) => {
-        const touched = counts[item.id] !== undefined && counts[item.id] !== null;
+      const MAX_ROWS_PER_PAGE = withImages ? 22 : 42;
+      const chunks = [];
+      for (let i = 0; i < exportAuditData.length; i += MAX_ROWS_PER_PAGE) {
+        chunks.push(exportAuditData.slice(i, i + MAX_ROWS_PER_PAGE));
+      }
+
+      const pagesHtml = chunks.map((chunk, pageIdx) => {
+        const baseOffset = pageIdx * MAX_ROWS_PER_PAGE;
+        const rowsHtml = chunk.map((item, rIdx) => {
+          const touched = counts[item.id] !== undefined && counts[item.id] !== null;
+          const rawImg = item.image || item.image_path || '';
+          const imgSrc = withImages ? (imgMap.get(rawImg)?.dataUrl || rawImg) : '';
+          const photoCell = withImages
+            ? `<td class="photo">${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="" />` : '—'}</td>`
+            : '';
+          return `
+            <tr>
+              <td class="idx">${baseOffset + rIdx + 1}</td>
+              ${photoCell}
+              <td class="cat">${escapeHtml(item.category || '—')}</td>
+              <td class="art">${escapeHtml(item.name || '')}</td>
+              <td class="num">${item.currentTheoretical}</td>
+              <td class="num phys">${item.currentPhysical}</td>
+              <td class="manual">${touched ? item.count : ''}</td>
+              <td class="notes">${touched && item.discrepancy !== 0 ? (item.discrepancy > 0 ? `+${item.discrepancy}` : item.discrepancy) : ''}</td>
+            </tr>
+          `;
+        }).join('');
+
         return `
-          <tr>
-            <td class="idx">${baseOffset + rIdx + 1}</td>
-            <td class="cat">${escapeHtml(item.category || '—')}</td>
-            <td class="art">${escapeHtml(item.name || '')}</td>
-            <td class="num">${item.currentTheoretical}</td>
-            <td class="num phys">${item.currentPhysical}</td>
-            <td class="manual">${touched ? item.count : ''}</td>
-            <td class="notes">${touched && item.discrepancy !== 0 ? (item.discrepancy > 0 ? `+${item.discrepancy}` : item.discrepancy) : ''}</td>
-          </tr>
+          <section class="inv-page${pageIdx < chunks.length - 1 ? ' page-break' : ''}">
+            <div class="top-bar">
+              <div>
+                <span class="top-title">${escapeHtml(companySettings?.name || 'INVENTAIRE PHYSIQUE')} — FICHE D'INVENTAIRE</span>
+                <span class="store-badge">Magasin : ${escapeHtml(storeLabel)}</span>
+              </div>
+              <div class="top-sub">
+                Date : ${dateFr} &nbsp;|&nbsp; ${includeZeroStock ? 'Tous les articles' : 'Hors stocks à 0'} &nbsp;|&nbsp; Page ${pageIdx + 1} / ${chunks.length} (${exportAuditData.length} art.)
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th class="idx">#</th>
+                  ${withImages ? '<th class="photo">Photo</th>' : ''}
+                  <th style="text-align:left;">Catégorie</th>
+                  <th style="text-align:left;">Article / Référence</th>
+                  <th class="num">Théo.</th>
+                  <th class="num">Phys.</th>
+                  <th class="manual">Comptage Réel</th>
+                  <th class="notes">Écart / Notes</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </section>
         `;
       }).join('');
 
-      return `
-        <section class="inv-page${pageIdx < chunks.length - 1 ? ' page-break' : ''}">
-          <div class="top-bar">
-            <div>
-              <span class="top-title">${escapeHtml(companySettings?.name || 'INVENTAIRE PHYSIQUE')} — FICHE D'INVENTAIRE</span>
-              <span class="store-badge">Magasin : ${escapeHtml(storeLabel)}</span>
-            </div>
-            <div class="top-sub">
-              Date : ${dateFr} &nbsp;|&nbsp; Page ${pageIdx + 1} / ${chunks.length} (${auditData.length} art.)
-            </div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th class="idx">#</th>
-                <th style="text-align:left;">Catégorie</th>
-                <th style="text-align:left;">Article / Référence</th>
-                <th class="num">Théo.</th>
-                <th class="num">Phys.</th>
-                <th class="manual">Comptage Réel</th>
-                <th class="notes">Écart / Notes</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-        </section>
-      `;
-    }).join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Inventaire_${escapeHtml(cleanStore)}_${dateSlug}</title>
-          <style>
-            @page { size: A4 portrait; margin: 7mm 8mm; }
-            * { box-sizing: border-box; }
-            body {
-              font-family: Arial, Helvetica, sans-serif;
-              color: #000;
-              background: #fff;
-              margin: 0;
-              padding: 0;
-              font-size: 8.4pt;
-              line-height: 1.2;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            .inv-page { width: 100%; }
-            .page-break { page-break-after: always; break-after: page; }
-            .top-bar {
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              border-bottom: 1.5px solid #000;
-              padding-bottom: 4px;
-              margin-bottom: 5px;
-            }
-            .top-title { font-size: 10pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; }
-            .store-badge { margin-left: 10px; font-size: 8.8pt; font-weight: 800; }
-            .top-sub { font-size: 8pt; font-weight: 700; color: #1e293b; }
-            table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-            tr { height: 5.9mm; page-break-inside: avoid; break-inside: avoid; }
-            th, td {
-              border: 0.7px solid #334155;
-              padding: 3px 5px;
-              vertical-align: middle;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              white-space: nowrap;
-            }
-            th {
-              background: #e2e8f0;
-              font-size: 7.5pt;
-              font-weight: 900;
-              text-transform: uppercase;
-              height: 6.5mm;
-            }
-            .idx { width: 28px; text-align: center; color: #475569; font-size: 7.4pt; }
-            .cat { width: 72px; font-weight: 800; font-size: 7.8pt; }
-            .art { font-weight: 700; font-size: 8.4pt; }
-            .num { width: 46px; text-align: center; font-weight: 700; }
-            .phys { font-weight: 900; background: #f8fafc; }
+      printWindow.document.open();
+      printWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <title>Inventaire_${escapeHtml(cleanStore)}_${dateSlug}</title>
+            <style>
+              @page { size: A4 portrait; margin: 7mm 8mm; }
+              * { box-sizing: border-box; }
+              body {
+                font-family: Arial, Helvetica, sans-serif;
+                color: #000;
+                background: #fff;
+                margin: 0;
+                padding: 0;
+                font-size: 8.4pt;
+                line-height: 1.2;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+              }
+              .inv-page { width: 100%; }
+              .page-break { page-break-after: always; break-after: page; }
+              .top-bar {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                border-bottom: 1.5px solid #000;
+                padding-bottom: 4px;
+                margin-bottom: 5px;
+              }
+              .top-title { font-size: 10pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; }
+              .store-badge { margin-left: 10px; font-size: 8.8pt; font-weight: 800; }
+              .top-sub { font-size: 8pt; font-weight: 700; color: #1e293b; }
+              table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+              tr { height: ${withImages ? '11.2mm' : '5.9mm'}; page-break-inside: avoid; break-inside: avoid; }
+              th, td {
+                border: 0.7px solid #334155;
+                padding: ${withImages ? '2px 4px' : '3px 5px'};
+                vertical-align: middle;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+              }
+              th {
+                background: #e2e8f0;
+                font-size: 7.5pt;
+                font-weight: 900;
+                text-transform: uppercase;
+                height: 6.5mm;
+              }
+              .idx { width: 28px; text-align: center; color: #475569; font-size: 7.4pt; }
+              .photo { width: 42px; text-align: center; padding: 2px; }
+              .photo img { width: 32px; height: 32px; object-fit: cover; display: block; margin: 0 auto; border-radius: 2px; }
+              .cat { width: 72px; font-weight: 800; font-size: 7.8pt; }
+              .art { font-weight: 700; font-size: 8.4pt; }
+              .num { width: 46px; text-align: center; font-weight: 700; }
+              .phys { font-weight: 900; background: #f8fafc; }
             .manual { width: 112px; text-align: center; font-weight: 900; background: #fff; }
             .notes { width: 92px; text-align: center; font-weight: 700; background: #fff; }
           </style>
@@ -476,7 +576,17 @@ const PhysicalInventory = () => {
         </body>
       </html>
     `);
-    printWindow.document.close();
+      printWindow.document.close();
+    } finally {
+      setIsExportingSheet(false);
+    }
+  };
+
+  const confirmSheetExport = (withImages) => {
+    const fmt = pendingExportFormat;
+    setPendingExportFormat(null);
+    if (fmt === 'excel') handleExportExcel(withImages);
+    else if (fmt === 'pdf') handlePrint(withImages);
   };
 
   const columns = [
@@ -564,10 +674,19 @@ const PhysicalInventory = () => {
         <Button icon={<HistoryOutlined />} onClick={handleExportGlobalHistory} loading={isExportingHistory}>
           Historique (Excel)
         </Button>
-        <Button icon={<DownloadOutlined />} onClick={handleExportExcel}>{t('s.inventaire_excel')}</Button>
-        <Button icon={<PrinterOutlined />} onClick={handlePrint}>
+        <Button icon={<CalculatorOutlined />} onClick={() => setValuationModalOpen(true)}>
+          Valorisation Stock (Excel / PDF)
+        </Button>
+        <Button icon={<DownloadOutlined />} loading={isExportingSheet} onClick={() => setPendingExportFormat('excel')}>
+          {t('s.inventaire_excel')}
+        </Button>
+        <Button icon={<PrinterOutlined />} loading={isExportingSheet} onClick={() => setPendingExportFormat('pdf')}>
           Imprimer / PDF (42 lignes/page)
         </Button>
+        <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-black/10 dark:border-white/10 text-[0.72rem] font-semibold text-text-secondary cursor-pointer select-none">
+          <Switch size="small" checked={includeZeroStock} onChange={setIncludeZeroStock} />
+          <span>Inclure stock 0 (PDF/Excel)</span>
+        </label>
         <Button icon={<ReloadOutlined />} onClick={() => setCounts({})}>{t('s.reinitialiser')}</Button>
       </Toolbar>
 
@@ -589,6 +708,46 @@ const PhysicalInventory = () => {
           emptyDescription={t('s.ajoutez_des_produits_au_catalogue_pour_comme')}
         />
       </Panel>
+
+      <StockValuationExportModal
+        open={valuationModalOpen}
+        onClose={() => setValuationModalOpen(false)}
+      />
+
+      {pendingExportFormat && (
+        <Modal
+          title={`Fiche d'inventaire — ${pendingExportFormat === 'excel' ? 'Excel (.xlsx)' : 'PDF / Impression'}`}
+          width={520}
+          onClose={() => setPendingExportFormat(null)}
+          footer={
+            <div className="flex items-center justify-between gap-2 flex-wrap w-full">
+              <Button onClick={() => setPendingExportFormat(null)}>Annuler</Button>
+              <div className="flex items-center gap-2">
+                <Button icon={<PictureOutlined />} onClick={() => confirmSheetExport(true)}>
+                  Avec images (compressées)
+                </Button>
+                <Button type="primary" onClick={() => confirmSheetExport(false)}>
+                  Sans images (par défaut)
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-2.5 text-sm text-text-secondary">
+            <p className="font-semibold text-text-heading m-0">
+              Voulez-vous inclure les photos des articles dans cette fiche d'inventaire ?
+            </p>
+            <p className="text-xs text-text-muted leading-relaxed m-0">
+              Par défaut, la fiche est téléchargée <strong>sans images</strong> pour un fichier rapide et léger.
+              Si vous choisissez <strong>Avec images</strong>, les photos sont automatiquement compressées en miniatures afin de garder un document léger.
+            </p>
+            <div className="text-xs rounded-lg bg-black/5 dark:bg-white/5 px-3 py-2 text-text-muted">
+              Magasin : <strong>{currentStore?.name || '—'}</strong> &nbsp;•&nbsp;{' '}
+              <strong>{exportAuditData.length}</strong> article{exportAuditData.length > 1 ? 's' : ''} ({includeZeroStock ? 'y compris stocks à 0' : 'hors stocks à 0'})
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

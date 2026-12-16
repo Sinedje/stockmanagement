@@ -4,15 +4,19 @@ import { formatPrice } from '../../context/StoreContext';
 import { useSales } from '../../hooks';
 import Modal from '../common/Modal';
 import InvoicePrintTemplate from './InvoicePrintTemplate';
+import PrintSettingsModal from './PrintSettingsModal';
 import { printInvoice } from '../../utils/printInvoice';
-import { CheckCircleOutlined, CreditCardOutlined, FileTextOutlined, MoneyCollectOutlined, PrinterOutlined } from '@ant-design/icons';
+import useInvoicePrintSettings from '../../hooks/useInvoicePrintSettings';
+import { CheckCircleOutlined, CreditCardOutlined, FileTextOutlined, MoneyCollectOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
 const PaymentModal = ({ onClose }) => {
   const t = useT();
   const { cart, cartTotal, completeSale, nextInvoiceNumber } = useSales();
+  const { settings: printSettings } = useInvoicePrintSettings();
   const [step, setStep] = useState('method'); // method, receipt
   const [completedSale, setCompletedSale] = useState(null);
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
 
   const handlePay = (method) => {
     const sale = completeSale(method);
@@ -40,14 +44,20 @@ const PaymentModal = ({ onClose }) => {
           <InvoicePrintTemplate sale={completedSale} />
         </div>
 
-        <div className="flex gap-4">
+        <div className="flex flex-wrap gap-3">
           <Button className="flex-1" onClick={onClose}>
             {t('s.fermer')}
           </Button>
-          <Button type="primary" className="flex-1 shadow-glow" icon={<PrinterOutlined style={{ fontSize: 16 }} />} onClick={() => printInvoice('invoice-print-area')} >
+          <Button icon={<SettingOutlined />} onClick={() => setShowPrintSettings(true)}>
+            Réglages impression
+          </Button>
+          <Button type="primary" className="flex-1 shadow-glow" icon={<PrinterOutlined style={{ fontSize: 16 }} />} onClick={() => printInvoice('invoice-print-area', printSettings)} >
             {t('s.imprimer')}
           </Button>
         </div>
+        {showPrintSettings && (
+          <PrintSettingsModal sale={completedSale} onClose={() => setShowPrintSettings(false)} />
+        )}
       </Modal>
     );
   }

@@ -2,7 +2,20 @@ import { useT } from '../../i18n/I18nContext';
 import { Table } from '../ui';
 import Modal from '../common/Modal';
 import React, { useState, useMemo } from 'react';
-import { useSales, useStores, useSettings } from '../../hooks';
+import { useSales, useStores, useSettings, useProducts, useUsers } from '../../hooks';
+import StockShortageModal from './StockShortageModal';
+import PreordersModal from './PreordersModal';
+import RepatriateModal from '../common/RepatriateModal';
+import { computeShortages } from '../../utils/shortageResolutions';
+import { getPendingPreorders, isPreorderItem } from '../../utils/preorderRules';
+import {
+  getBillingStoreId,
+  getRepatriatableItems,
+  getRepatriatedWaitingDays,
+  isRepatriatedOverdue,
+  isRepatriatedWaitingClient,
+  PICKUP_ALERT_DAYS,
+} from '../../utils/repatriationRules';
 import { getSaleReturnedQuantitiesMap, getItemDeliveryMetrics } from '../../utils/businessRules';
 import {
   CarOutlined,
@@ -15,8 +28,10 @@ import {
   PrinterOutlined,
   SearchOutlined,
   ShopOutlined,
+  SwapOutlined,
   UnlockOutlined,
   UserOutlined,
+  WarningOutlined,
   CheckOutlined,
   ClearOutlined
 } from '@ant-design/icons';
@@ -40,6 +55,8 @@ const ManagerDeliveries = () => {
   const t = useT();
   const { allSales = [], deliverPartial, unlockDelivery } = useSales();
   const { stores = [] } = useStores();
+  const { allProducts = [] } = useProducts();
+  const { users = [] } = useUsers();
   const { companySettings } = useSettings();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -56,6 +73,9 @@ const ManagerDeliveries = () => {
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [historySale, setHistorySale] = useState(null);
   const [legacyModalOpen, setLegacyModalOpen] = useState(false);
+  const [shortageModalOpen, setShortageModalOpen] = useState(false);
+  const [preordersModalOpen, setPreordersModalOpen] = useState(false);
+  const [repatriateSale, setRepatriateSale] = useState(null);
 
   const handlePrint = () => {
     window.print();
@@ -83,6 +103,27 @@ const ManagerDeliveries = () => {
       .filter(s => (s.items || []).some(i => i.quantity > 0 || (i.quantityDelivered ?? 0) > 0));
   }, [allSales]);
 
+  // Ruptures : lignes non livrées dont le stock physique est insuffisant
+  const shortages = useMemo(() => computeShortages(normalizedSales, allProducts), [normalizedSales, allProducts]);
+  const shortageKeys = useMemo(() => new Set(shortages.map(s => s.key)), [shortages]);
+  const pendingPreorders = useMemo(() => getPendingPreorders(normalizedSales), [normalizedSales]);
+
+  // Colis déjà rapatriés en boutique et en attente de retrait par le client (+ alerte 7 jours)
+  const inBoutiqueSales = useMemo(
+    () =>
+      normalizedSales.filter(
+        (s) => s.status !== 'cancelled' && (s.items || []).some((it) => isRepatriatedWaitingClient(it))
+      ),
+    [normalizedSales]
+  );
+  const overdueBoutiqueSales = useMemo(
+    () =>
+      inBoutiqueSales.filter((s) =>
+        (s.items || []).some((it) => isRepatriatedOverdue(it, s))
+      ),
+    [inBoutiqueSales]
+  );
+
   // Filtrage des ventes
   const filteredSales = useMemo(() => {
     return normalizedSales.filter(sale => {
@@ -104,8 +145,10 @@ const ManagerDeliveries = () => {
       // Filtre statut calculé dynamiquement
       const effStatus = getEffectiveDeliveryStatus(sale);
       const isDelivered = effStatus === 'delivered';
+      const hasWaitingParcel = (sale.items || []).some((it) => isRepatriatedWaitingClient(it));
       const matchStatus = statusTab === 'all'
         || (statusTab === 'pending' && !isDelivered)
+        || (statusTab === 'in_boutique' && hasWaitingParcel)
         || (statusTab === 'delivered' && isDelivered);
 
       return matchSearch && matchStore && matchStatus;
@@ -117,15 +160,17 @@ const ManagerDeliveries = () => {
     return normalizedSales.filter(s => s.status !== 'cancelled' && getEffectiveDeliveryStatus(s) !== 'delivered');
   }, [normalizedSales]);
 
+  const getLineKey = (item, idx = 0) => item.id || `${item.productId || idx}-${item.storeId || ''}`;
+
   // Ouverture du modal de livraison
   const openDeliveryModal = (sale) => {
     setSelectedSale(sale);
     const initQtys = {};
-    (sale.items || []).forEach(item => {
+    (sale.items || []).forEach((item, idx) => {
       const alreadyDelivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
       const remaining = Math.max(0, item.quantity - alreadyDelivered);
       if (remaining > 0) {
-        initQtys[item.productId || item.id] = remaining; // Pré-remplir avec le reste
+        initQtys[getLineKey(item, idx)] = remaining; // Pré-remplir avec le reste
       }
     });
     setDeliveryQtys(initQtys);
@@ -142,10 +187,10 @@ const ManagerDeliveries = () => {
   const setAllToMax = () => {
     if (!selectedSale) return;
     const allMax = {};
-    (selectedSale.items || []).forEach(item => {
+    (selectedSale.items || []).forEach((item, idx) => {
       const alreadyDelivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
       const remaining = Math.max(0, item.quantity - alreadyDelivered);
-      allMax[item.productId || item.id] = remaining;
+      allMax[getLineKey(item, idx)] = remaining;
     });
     setDeliveryQtys(allMax);
   };
@@ -154,8 +199,8 @@ const ManagerDeliveries = () => {
   const setAllToZero = () => {
     if (!selectedSale) return;
     const allZero = {};
-    (selectedSale.items || []).forEach(item => {
-      allZero[item.productId || item.id] = 0;
+    (selectedSale.items || []).forEach((item, idx) => {
+      allZero[getLineKey(item, idx)] = 0;
     });
     setDeliveryQtys(allZero);
   };
@@ -168,8 +213,8 @@ const ManagerDeliveries = () => {
     const deliveriesByStore = {};
     let totalItemsToDeliver = 0;
 
-    for (const item of (selectedSale.items || [])) {
-      const key = item.productId || item.id;
+    (selectedSale.items || []).forEach((item, idx) => {
+      const key = getLineKey(item, idx);
       const qtyNow = Number(deliveryQtys[key]) || 0;
       if (qtyNow > 0) {
         const itemStoreId = item.storeId || selectedSale.storeId;
@@ -183,7 +228,7 @@ const ManagerDeliveries = () => {
         });
         totalItemsToDeliver += qtyNow;
       }
-    }
+    });
 
     if (totalItemsToDeliver === 0) {
       message.warning('Veuillez saisir au moins une quantité à sortir supérieure à 0.');
@@ -273,9 +318,20 @@ const ManagerDeliveries = () => {
                     <span className="text-text-secondary font-medium truncate" title={item.name}>
                       {item.name}
                     </span>
-                    <span className="text-[0.6rem] text-text-muted opacity-60 italic shrink-0">
-                      ({itemStore})
-                    </span>
+                    {isPreorderItem(item) ? (
+                      <Tag color="purple" className="border-none font-bold m-0 text-[0.6rem] px-1.5 py-0 leading-4">
+                        ⏳ Précommande (réappro)
+                      </Tag>
+                    ) : (
+                      <>
+                        {shortageKeys.has(`${row.id}:${item.productId || item.id}`) && (
+                          <Tag color="error" className="border-none font-bold m-0 text-[0.6rem] px-1.5 py-0 leading-4">RUPTURE</Tag>
+                        )}
+                        <span className="text-[0.6rem] text-text-muted opacity-60 italic shrink-0">
+                          ({itemStore})
+                        </span>
+                      </>
+                    )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0 font-mono text-[0.68rem]">
                     <span className={isDone ? 'text-emerald-600 font-bold' : delivered > 0 ? 'text-amber-500 font-bold' : 'text-text-muted'}>
@@ -288,12 +344,31 @@ const ManagerDeliveries = () => {
                     )}
                   </div>
                 </div>
+                {isRepatriatedWaitingClient(item) && (() => {
+                  const days = getRepatriatedWaitingDays(item, row);
+                  const overdue = days >= PICKUP_ALERT_DAYS;
+                  const origName = item.originStoreId
+                    ? stores.find(s => String(s.id) === String(item.originStoreId))?.name
+                    : null;
+                  return (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Tag
+                        color={overdue ? 'error' : 'blue'}
+                        className="border-none font-bold m-0 text-[0.62rem] px-1.5 py-0 leading-4"
+                      >
+                        {overdue ? `⚠ En boutique depuis ${days} j (+7j — relancer client)` : `📦 En boutique (${itemStore}) • ${days} j`}
+                      </Tag>
+                      {origName && (
+                        <span className="text-[0.6rem] text-text-muted">venu de {origName}</span>
+                      )}
+                    </div>
+                  );
+                })()}
                 {/* Barre de progression */}
                 <div className="w-full bg-black/10 dark:bg-white/10 rounded-full h-1">
                   <div
-                    className={`h-1 rounded-full transition-all duration-300 ${
-                      progress >= 100 ? 'bg-emerald-500' : progress > 0 ? 'bg-amber-500' : 'bg-transparent'
-                    }`}
+                    className={`h-1 rounded-full transition-all duration-300 ${progress >= 100 ? 'bg-emerald-500' : progress > 0 ? 'bg-amber-500' : 'bg-transparent'
+                      }`}
                     style={{ width: `${Math.min(100, progress)}%` }}
                   />
                 </div>
@@ -331,9 +406,33 @@ const ManagerDeliveries = () => {
         const effStatus = getEffectiveDeliveryStatus(row);
         const isDone = effStatus === 'delivered';
         const isLocked = (row.paymentStatus === 'unpaid' || row.paymentStatus === 'partial') && !row.deliveryUnlocked;
+        const billingStoreId = getBillingStoreId(row, users);
+        const billingStoreName = stores.find(s => String(s.id) === String(billingStoreId))?.name || 'Boutique';
+        const canRepatriate = !isLocked && getRepatriatableItems(row, users, { destStoreId: billingStoreId }).length > 0;
+        const allWaitingInBoutique = !isDone && (row.items || [])
+          .filter(it => !it.isDelivered && (it.quantityDelivered ?? 0) < it.quantity)
+          .every(it => isRepatriatedWaitingClient(it));
+
+        const hasUnassignedPreorder = !isDone && (row.items || []).some((it) => isPreorderItem(it));
+        const onlyUnassignedPreorders =
+          hasUnassignedPreorder &&
+          (row.items || [])
+            .filter((it) => !it.isDelivered && (it.quantityDelivered ?? 0) < it.quantity)
+            .every((it) => isPreorderItem(it));
 
         return (
           <div className="flex items-center justify-end gap-2 flex-wrap">
+            {hasUnassignedPreorder && (
+              <Button
+                type="primary"
+                size="small"
+                icon={<ClockCircleOutlined style={{ fontSize: 12 }} />}
+                className="bg-purple-600 hover:bg-purple-700 border-none text-white text-xs font-bold"
+                onClick={() => setPreordersModalOpen(true)}
+              >
+                Affecter au stock
+              </Button>
+            )}
             {isLocked && (
               <Button
                 type="primary"
@@ -349,16 +448,31 @@ const ManagerDeliveries = () => {
               </Button>
             )}
 
-            {!isDone ? (
+            {canRepatriate && (
               <Button
                 type="primary"
                 size="small"
-                icon={<CarOutlined style={{ fontSize: 13 }} />}
-                className="bg-emerald-600 hover:bg-emerald-700 border-none text-white font-bold text-xs"
-                onClick={() => openDeliveryModal(row)}
+                icon={<SwapOutlined style={{ fontSize: 13 }} />}
+                className="bg-blue-600 hover:bg-blue-700 border-none text-white font-bold text-xs"
+                onClick={() => setRepatriateSale(row)}
+                title={`Ramener la marchandise vers ${billingStoreName} sans marquer comme livré`}
               >
-                Enregistrer sortie
+                Déplacement interne → {billingStoreName}
               </Button>
+            )}
+
+            {!isDone ? (
+              !onlyUnassignedPreorders && (
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<CarOutlined style={{ fontSize: 13 }} />}
+                  className="bg-emerald-600 hover:bg-emerald-700 border-none text-white font-bold text-xs"
+                  onClick={() => openDeliveryModal(row)}
+                >
+                  {allWaitingInBoutique ? 'Remettre au client' : 'Enregistrer sortie'}
+                </Button>
+              )
             ) : (
               <Tag color="success" icon={<CheckCircleOutlined />} className="border-none font-semibold text-xs py-0.5 px-2">
                 Terminé
@@ -385,7 +499,7 @@ const ManagerDeliveries = () => {
   return (
     <div className="animate-fade-in space-y-6">
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 no-print">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 no-print">
         <div className="glass-panel rounded-xl p-4">
           <div className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest mb-1">{t('s.total_commandes')}</div>
           <div className="text-xl font-bold text-text-heading">{normalizedSales.filter(s => s.status !== 'cancelled').length}</div>
@@ -393,6 +507,24 @@ const ManagerDeliveries = () => {
         <div className="glass-panel rounded-xl p-4">
           <div className="text-[0.65rem] font-semibold text-red-500 uppercase tracking-widest mb-1">{t('s.en_attente')}</div>
           <div className="text-xl font-bold text-red-500">{normalizedSales.filter(s => s.status !== 'cancelled' && getEffectiveDeliveryStatus(s) === 'pending').length}</div>
+        </div>
+        <div
+          onClick={() => setStatusTab(statusTab === 'in_boutique' ? 'pending' : 'in_boutique')}
+          className={`glass-panel rounded-xl p-4 cursor-pointer transition-all ${overdueBoutiqueSales.length > 0 ? 'ring-2 ring-red-500/60' : statusTab === 'in_boutique' ? 'ring-2 ring-blue-500' : ''
+            }`}
+          title="Cliquer pour filtrer les colis arrivés en boutique et en attente du client"
+        >
+          <div className="text-[0.65rem] font-semibold text-blue-500 uppercase tracking-widest mb-1">
+            En boutique (client)
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xl font-bold text-blue-500">{inBoutiqueSales.length}</span>
+            {overdueBoutiqueSales.length > 0 && (
+              <Tag color="error" className="border-none font-bold m-0 text-[0.6rem]">
+                ⚠ {overdueBoutiqueSales.length} +7j
+              </Tag>
+            )}
+          </div>
         </div>
         <div className="glass-panel rounded-xl p-4">
           <div className="text-[0.65rem] font-semibold text-amber-500 uppercase tracking-widest mb-1">{t('s.partielles')}</div>
@@ -403,6 +535,17 @@ const ManagerDeliveries = () => {
           <div className="text-xl font-bold text-emerald-500">{normalizedSales.filter(s => s.status !== 'cancelled' && getEffectiveDeliveryStatus(s) === 'delivered').length}</div>
         </div>
       </div>
+
+      {overdueBoutiqueSales.length > 0 && (
+        <div className="no-print rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-red-700 dark:text-red-300">
+            <strong>⚠ Alerte délai 7 jours :</strong> {overdueBoutiqueSales.length} facture(s) ont des colis rapatriés en boutique non retirés par le client depuis 7 jours ou plus.
+          </div>
+          <Button size="small" danger onClick={() => setStatusTab('in_boutique')}>
+            Voir les colis à relancer
+          </Button>
+        </div>
+      )}
 
       {/* Main Panel */}
       <div className="glass-panel rounded-xl p-4 overflow-hidden shadow-sm no-print space-y-4">
@@ -449,11 +592,32 @@ const ManagerDeliveries = () => {
               onChange={setStatusTab}
               options={[
                 { value: 'pending', label: 'À livrer' },
+                { value: 'in_boutique', label: `En boutique (${inBoutiqueSales.length})` },
                 { value: 'all', label: 'Toutes' },
                 { value: 'delivered', label: 'Livrées' },
               ]}
               size="middle"
             />
+
+            {/* Précommandes en attente de réapprovisionnement */}
+            <Button
+              type={pendingPreorders.length > 0 ? 'primary' : 'default'}
+              icon={<ClockCircleOutlined style={{ fontSize: 14 }} />}
+              onClick={() => setPreordersModalOpen(true)}
+              className={`text-xs font-bold ${pendingPreorders.length > 0 ? 'bg-purple-600 hover:bg-purple-700 border-none' : ''}`}
+            >
+              Précommandes ({pendingPreorders.length})
+            </Button>
+
+            {/* Ruptures sur factures non livrées */}
+            <Button
+              danger={shortages.length > 0}
+              icon={<WarningOutlined style={{ fontSize: 14 }} />}
+              onClick={() => setShortageModalOpen(true)}
+              className="text-xs font-bold"
+            >
+              Ruptures à résoudre ({shortages.length})
+            </Button>
 
             {/* Bouton Reprise anciens non-livrés (mise en service entreprise existante) */}
             <Button
@@ -530,13 +694,14 @@ const ManagerDeliveries = () => {
 
             <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
               {(selectedSale.items || [])
-                .filter(item => {
+                .map((item, idx) => ({ item, idx }))
+                .filter(({ item }) => {
                   const delivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
                   return item.quantity > delivered;
                 })
-                .map((item) => {
+                .map(({ item, idx }) => {
                   const itemStore = stores.find(s => String(s.id) === String(item.storeId || selectedSale.storeId))?.name || 'Inconnu';
-                  const key = item.productId || item.id;
+                  const key = getLineKey(item, idx);
                   const alreadyDelivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
                   const remaining = Math.max(0, item.quantity - alreadyDelivered);
                   const currentVal = deliveryQtys[key] ?? remaining;
@@ -662,36 +827,68 @@ const ManagerDeliveries = () => {
             <tr style={{ backgroundColor: '#f2f2f2' }}>
               <th style={{ border: '1px solid #000', padding: '10px' }}>{t('s.n_facture')}</th>
               <th style={{ border: '1px solid #000', padding: '10px' }}>{t('s.date')}</th>
-              <th style={{ border: '1px solid #000', padding: '10px' }}>Client</th>
-              <th style={{ border: '1px solid #000', padding: '10px' }}>{t('s.details_des_articles')}</th>
+              <th style={{ border: '1px solid #000', padding: '10px' }}>Client / Caisse</th>
+              <th style={{ border: '1px solid #000', padding: '10px' }}>Articles, Magasin de livraison & Déplacement interne</th>
               <th style={{ border: '1px solid #000', padding: '10px' }}>{t('s.etat_global')}</th>
             </tr>
           </thead>
           <tbody>
             {nonDeliveredSales.length > 0 ? (
-              nonDeliveredSales.map(sale => (
-                <tr key={sale.id}>
-                  <td style={{ border: '1px solid #000', padding: '10px', fontWeight: 'bold' }}>#{sale.invoiceNumber}</td>
-                  <td style={{ border: '1px solid #000', padding: '10px' }}>{new Date(sale.date).toLocaleDateString()}</td>
-                  <td style={{ border: '1px solid #000', padding: '10px' }}>{sale.customerName || sale.cashier}</td>
-                  <td style={{ border: '1px solid #000', padding: '10px' }}>
-                    {(sale.items || []).map((item, idx) => {
-                      const delivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
-                      return (
-                        <div key={idx} style={{ fontSize: '8.5pt', marginBottom: '4px' }}>
-                          • <strong>{item.quantity}x {item.name}</strong>
-                          <span style={{ marginLeft: '6px', color: item.isDelivered ? '#2e7d32' : '#d32f2f', fontWeight: 'bold' }}>
-                            [{delivered}/{item.quantity} livré]
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </td>
-                  <td style={{ border: '1px solid #000', padding: '10px', fontWeight: 'bold', textAlign: 'center' }}>
-                    {getEffectiveDeliveryStatus(sale) === 'delivered' ? 'LIVRÉ' : getEffectiveDeliveryStatus(sale) === 'partially_delivered' ? 'PARTIEL' : 'EN ATTENTE'}
-                  </td>
-                </tr>
-              ))
+              nonDeliveredSales.map(sale => {
+                const billingId = getBillingStoreId(sale, users);
+                const billingName = stores.find(st => String(st.id) === String(billingId))?.name || '';
+                return (
+                  <tr key={sale.id}>
+                    <td style={{ border: '1px solid #000', padding: '10px', fontWeight: 'bold' }}>#{sale.invoiceNumber}</td>
+                    <td style={{ border: '1px solid #000', padding: '10px' }}>{new Date(sale.date).toLocaleDateString('fr-FR')}</td>
+                    <td style={{ border: '1px solid #000', padding: '10px' }}>
+                      <div style={{ fontWeight: 'bold' }}>{sale.customerName || 'Passager'}</div>
+                      {sale.customerPhone && <div style={{ fontSize: '8pt' }}>Tél : {sale.customerPhone}</div>}
+                      <div style={{ fontSize: '8pt', marginTop: '2px' }}>
+                        Caisse : {sale.cashier || '—'}{billingName ? ` (${billingName})` : ''}
+                      </div>
+                    </td>
+                    <td style={{ border: '1px solid #000', padding: '10px' }}>
+                      {(sale.items || []).map((item, idx) => {
+                        const delivered = item.quantityDelivered ?? (item.isDelivered ? item.quantity : 0);
+                        const isItemDone = Boolean(item.isDelivered) || delivered >= item.quantity;
+                        const deliveryStoreName = stores.find(st => String(st.id) === String(item.storeId || sale.storeId))?.name || 'Non défini';
+                        const origStoreName = item.originStoreId
+                          ? stores.find(st => String(st.id) === String(item.originStoreId))?.name
+                          : null;
+                        const wasRepatriated = Boolean(item.repatriatedAt || item.originStoreId || (Number(item.repatriatedQty) || 0) > 0);
+                        const waitDays = wasRepatriated ? getRepatriatedWaitingDays(item, sale) : 0;
+
+                        return (
+                          <div key={idx} style={{ fontSize: '8.5pt', marginBottom: '6px', paddingBottom: '4px', borderBottom: idx < (sale.items.length - 1) ? '1px dashed #ccc' : 'none' }}>
+                            <div>
+                              • <strong>{item.quantity}x {item.name}</strong>
+                              <span style={{ marginLeft: '6px', fontWeight: 'bold', textDecoration: 'underline' }}>
+                                [Magasin de livraison : {deliveryStoreName}]
+                              </span>
+                              <span style={{ marginLeft: '6px', color: isItemDone ? '#2e7d32' : '#d32f2f', fontWeight: 'bold' }}>
+                                [{delivered}/{item.quantity} livré]
+                              </span>
+                            </div>
+                            {wasRepatriated && (
+                              <div style={{ marginTop: '2px', marginLeft: '10px', fontSize: '8pt', fontWeight: 'bold', color: '#000' }}>
+                                ↳ DÉPLACEMENT INTERNE EFFECTUÉ : {origStoreName ? `de ${origStoreName} → ` : ''}vers {deliveryStoreName}
+                                {item.repatriatedQty ? ` | Qté déplacée : ${item.repatriatedQty}` : ''}
+                                {item.repatriatedAt ? ` | Le ${new Date(item.repatriatedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+                                {item.repatriatedBy ? ` | Par : ${item.repatriatedBy}` : ''}
+                                {!isItemDone ? ` | En attente retrait client (${waitDays} j)` : ''}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </td>
+                    <td style={{ border: '1px solid #000', padding: '10px', fontWeight: 'bold', textAlign: 'center' }}>
+                      {getEffectiveDeliveryStatus(sale) === 'delivered' ? 'LIVRÉ' : getEffectiveDeliveryStatus(sale) === 'partially_delivered' ? 'PARTIEL' : 'EN ATTENTE'}
+                    </td>
+                  </tr>
+                );
+              })
             ) : (
               <tr>
                 <td colSpan="5" style={{ border: '1px solid #000', padding: '30px', textAlign: 'center' }}>
@@ -702,6 +899,23 @@ const ManagerDeliveries = () => {
           </tbody>
         </table>
       </div>
+
+      <RepatriateModal
+        open={Boolean(repatriateSale)}
+        sale={repatriateSale}
+        onClose={() => setRepatriateSale(null)}
+      />
+
+      <PreordersModal
+        open={preordersModalOpen}
+        onClose={() => setPreordersModalOpen(false)}
+      />
+
+      <StockShortageModal
+        open={shortageModalOpen}
+        onClose={() => setShortageModalOpen(false)}
+        sales={normalizedSales}
+      />
 
       <LegacyUndeliveredModal
         open={legacyModalOpen}

@@ -5,7 +5,8 @@ import OfflineBanner from '../../offline/OfflineBanner';
 import { useCompanyBranding } from '../../hooks';
 import { disabledSections } from '../../config/features';
 import { useAuth } from '../../context/AuthContext';
-import { LogoutOutlined, MenuOutlined, UserOutlined } from '@ant-design/icons';
+import { useStore } from '../../context/StoreContext';
+import { LogoutOutlined, MenuOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import NotificationBell from '../../notifications/NotificationBell';
 
@@ -21,6 +22,8 @@ const DashboardLayout = ({
 }) => {
   const t = useT();
   const { currentUser, logout } = useAuth();
+  const storeCtx = useStore();
+  const { syncAllData, lastSyncedAt, isSyncing } = storeCtx || {};
   const { features } = useCompanyBranding();
 
   // Un module coupé pour cette entreprise retire ses entrées du menu. Les
@@ -91,6 +94,23 @@ const DashboardLayout = ({
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {syncAllData && (
+                <button
+                  type="button"
+                  onClick={() => syncAllData({ silent: false })}
+                  disabled={isSyncing}
+                  title={`Actualiser maintenant (synchro auto toutes les 15 s${lastSyncedAt ? ` • dernière : ${lastSyncedAt.toLocaleTimeString('fr-FR')}` : ''})`}
+                  className="print:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/5 dark:bg-white/5 hover:bg-primary/10 text-text-secondary hover:text-primary border border-black/5 dark:border-white/10 text-[0.7rem] font-semibold transition-colors cursor-pointer"
+                >
+                  <SyncOutlined spin={isSyncing} style={{ fontSize: 13 }} />
+                  <span className="hidden md:inline">
+                    {lastSyncedAt
+                      ? lastSyncedAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                      : 'Actualiser'}
+                  </span>
+                </button>
+              )}
+
               {/* La cloche est au même endroit pour tout le monde : chacun y
                   trouve ce qui le concerne, personne n'a à l'apprendre deux fois. */}
               <div className="print:hidden"><NotificationBell /></div>

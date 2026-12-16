@@ -10,9 +10,11 @@ import ReleaseNotes from '../components/manager/ReleaseNotes';
 import ClosureHistory from '../components/common/ClosureHistory';
 import CustomerList from '../components/cashier/CustomerList';
 import CEODashboardHome from '../components/ceo/DashboardHome';
+import CustomerStatsPanel from '../components/manager/CustomerStatsPanel';
+import BusinessAnalyticsPanel from '../components/manager/BusinessAnalyticsPanel';
 import PendingInvoicesPanel from '../components/manager/PendingInvoicesPanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
-import { AlertOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, ExclamationCircleOutlined, FileDoneOutlined, FileTextOutlined, ProfileOutlined, RiseOutlined, TeamOutlined } from '@ant-design/icons';
+import { LineChartOutlined, AlertOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, ExclamationCircleOutlined, FileDoneOutlined, FileTextOutlined, ProfileOutlined, RiseOutlined, TeamOutlined } from '@ant-design/icons';
 
 // Navigation groupée : chaque section se déplie / replie dans la barre latérale.
 const sidebarItems = [
@@ -42,6 +44,8 @@ const sidebarItems = [
     icon: BankOutlined,
     children: [
       { id: 'customers', label: 'Clients & Dépôts', icon: TeamOutlined },
+      { id: 'customer_stats', label: 'Statistiques clients', icon: LineChartOutlined },
+      { id: 'analytics', label: 'Analyses avancées', icon: BarChartOutlined },
       { id: 'reports', labelKey: 'nav.reports', icon: ProfileOutlined },
       { id: 'releases', labelKey: 'nav.releases', icon: FileTextOutlined },
     ],
@@ -66,6 +70,8 @@ const AccountantDashboard = () => {
     pending_invoices: t('s.suivi_des_factures'),
     movements: t('s.mouvements_de_stock_2'),
     customers: 'Clients & État des Dépôts',
+    customer_stats: 'Statistiques clients',
+    analytics: 'Analyses avancées (Articles, Caissiers, Périodes)',
     reports: t('s.liste_des_bilans_de_caisse'),
     releases: t('s.bons_de_sortie_marchandises'),
   };
@@ -78,6 +84,8 @@ const AccountantDashboard = () => {
     price_surveillance: 'Surveiller les factures dont des articles ont été vendus sous le prix minimum',
     movements: 'Entrées fournisseurs et transferts inter-magasins avec prix d\'achat',
     customers: 'Consultation en temps réel des comptes clients, dépôts disponibles et dépôts utilisés',
+    customer_stats: 'Achats, montants, panier moyen, fréquence, articles préférés, créances et segmentation des clients',
+    analytics: 'Statistiques par article (rotation & dormants), classement par caissier et comparaison de périodes',
     reports: t('s.historique_des_clotures_journalieres_par_cai'),
     releases: t('s.suivi_et_export_des_sorties_marchandises'),
   };
@@ -87,7 +95,7 @@ const AccountantDashboard = () => {
       items={sidebarItems.map(g => ({ ...g, label: g.labelKey ? t(g.labelKey) : g.label, children: g.children?.map(c => ({ ...c, label: c.labelKey ? t(c.labelKey) : c.label })) }))}
       activeItem={activeTab}
       onItemClick={setActiveTab}
-      title={activeTab === 'customers' ? titles.customers : activeTab === 'transactions' ? titles.transactions : t(`nav.${activeTab}`)}
+      title={['customers', 'customer_stats', 'analytics', 'transactions'].includes(activeTab) ? titles[activeTab] : t(`nav.${activeTab}`)}
       subtitle={subtitles[activeTab]}
     >
       <div className="animate-fade-in min-h-[600px]">
@@ -98,6 +106,8 @@ const AccountantDashboard = () => {
         {activeTab === 'price_surveillance' && <BelowMinPriceSurveillance />}
         {activeTab === 'movements' && <StockMovementsPanel />}
         {activeTab === 'customers' && <CustomerList />}
+        {activeTab === 'customer_stats' && <CustomerStatsPanel />}
+        {activeTab === 'analytics' && <BusinessAnalyticsPanel />}
         {activeTab === 'reports' && <ClosureHistory />}
         {activeTab === 'releases' && <ReleaseNotes />}
       </div>

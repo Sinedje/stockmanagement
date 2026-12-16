@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { message } from 'antd';
-import { UserOutlined, KeyOutlined, MailOutlined } from '@ant-design/icons';
+import { UserOutlined, KeyOutlined, MailOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import { Panel, Input, Button } from '../ui';
 import { useT } from '../../i18n/I18nContext';
 import { useAuth } from '../../context/AuthContext';
 import { updateMyProfile, updateMyEmail, updateMyPassword } from '../../services/companyService';
+import useInvoicePrintSettings from '../../hooks/useInvoicePrintSettings';
+import { PAPER_PRESETS, getSheetDimensionsMm } from '../../utils/printSettings';
+import PrintSettingsModal from '../cashier/PrintSettingsModal';
 
 /**
  * Nom, adresse de connexion et mot de passe du compte courant.
@@ -21,6 +24,9 @@ const MyAccountPanel = () => {
   const [email, setEmail] = useState('');
   const [pwd, setPwd] = useState({ a: '', b: '' });
   const [saving, setSaving] = useState(null);
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
+  const { settings: printSettings } = useInvoicePrintSettings();
+  const sheetMm = getSheetDimensionsMm(printSettings);
 
   useEffect(() => {
     if (currentUser) {
@@ -104,6 +110,28 @@ const MyAccountPanel = () => {
           </Button>
         </div>
       </Panel>
+      <Panel title="Impression des factures sur cet espace de travail" icon={PrinterOutlined}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 text-xs text-text-secondary">
+            <div className="font-bold text-text-heading">
+              {PAPER_PRESETS[printSettings.paperPreset]?.label || 'Personnalisé'} — {(sheetMm.width / 10).toFixed(1)} × {(sheetMm.height / 10).toFixed(1)} cm
+            </div>
+            <div className="text-text-muted">
+              Orientation : <strong>{printSettings.orientation === 'portrait' ? 'Verticale' : 'Horizontale (gauche à droite)'}</strong>
+              {' • '}Police : <strong>{printSettings.baseFontPx} px</strong>
+              {' • '}Encre foncée : <strong>{printSettings.boldText ? 'Activée' : 'Normale'}</strong>
+              {printSettings.rotation ? ` • Rotation : ${printSettings.rotation}°` : ''}
+            </div>
+          </div>
+          <Button type="primary" icon={<SettingOutlined />} onClick={() => setShowPrintSettings(true)}>
+            Configurer l'impression des factures
+          </Button>
+        </div>
+      </Panel>
+
+      {showPrintSettings && (
+        <PrintSettingsModal onClose={() => setShowPrintSettings(false)} />
+      )}
     </div>
   );
 };

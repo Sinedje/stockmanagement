@@ -3,8 +3,10 @@ import React, { useState, useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import Modal from '../common/Modal';
 import { CheckCircleOutlined, CreditCardOutlined, DeleteOutlined, FileTextOutlined, MoneyCollectOutlined, PhoneOutlined, PrinterOutlined, SearchOutlined, ShopOutlined, UserOutlined, WalletOutlined, WarningOutlined } from '@ant-design/icons';
-import { Button, Tag, message as antMessage } from 'antd';
+import { Button, Switch, Tag, message as antMessage } from 'antd';
 import ReceiptView from './ReceiptView';
+import PrintSettingsModal from './PrintSettingsModal';
+import { SettingOutlined } from '@ant-design/icons';
 
 /* ── Editable price cell with local state ── */
 const PriceInput = ({ value, minPrice, onChange, isFlexiblePrice }) => {
@@ -259,6 +261,8 @@ const InvoiceBuilder = () => {
   const [showPayment, setShowPayment] = useState(false);
   const [completedSale, setCompletedSale] = useState(null);
   const [discount, setDiscount] = useState(0);
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
+  const [allowPreorder, setAllowPreorder] = useState(false);
 
   // Filter customers matching name or phone for suggestions dropdown
   const customerSuggestions = useMemo(() => {
@@ -320,18 +324,35 @@ const InvoiceBuilder = () => {
   }, [search, filterStore, allCashierProducts]);
 
   const addProduct = (product) => {
+    const outOfStock = !product.isNonInventory && Number(product.stock || 0) <= 0;
+    if (outOfStock && !allowPreorder) {
+      antMessage.warning(
+        `"${product.name}" est en rupture (stock 0). Activez « Mode Précommande (rupture) » pour le facturer en attente de réapprovisionnement.`
+      );
+      return;
+    }
+
+    const asPreorder = outOfStock && allowPreorder;
+
     setLines(prev => {
       const existing = prev.find(l => l.productId === product.id);
       if (existing) {
         return prev.map(l =>
           l.productId === product.id
-            ? { ...l, quantity: Math.min(l.stock, l.quantity + 1) }
+            ? {
+                ...l,
+                quantity: (l.isNonInventory || l.isPreorder || allowPreorder)
+                  ? l.quantity + 1
+                  : Math.min(Math.max(1, l.stock), l.quantity + 1),
+                isPreorder: l.isPreorder || (!l.isNonInventory && l.quantity + 1 > Number(l.stock || 0)),
+              }
             : l
         );
       }
       return [...prev, {
         productId: product.id,
         name: product.name,
+        designation: product.designation || '',
         cost: product.cost,
         price: product.price,
         minPrice: product.minPrice ?? product.price,
@@ -339,6 +360,7 @@ const InvoiceBuilder = () => {
         storeId: product.storeId,
         storeName: product.storeName,
         stock: product.stock,
+        isPreorder: asPreorder,
         isNonInventory: product.isNonInventory,
         isBreakage: product.isBreakage,
         isRepackaged: product.isRepackaged
@@ -349,9 +371,18 @@ const InvoiceBuilder = () => {
 
   const updateQty = (productId, qty) => {
     const line = lines.find(l => l.productId === productId);
-    const maxQty = line?.isNonInventory ? 99999 : (line?.stock || 999);
-    const val = Math.max(1, Math.min(maxQty, parseInt(qty) || 1));
-    setLines(prev => prev.map(l => l.productId === productId ? { ...l, quantity: val } : l));
+    const parsed = Math.max(1, parseInt(qty, 10) || 1);
+    const canExceedStock = line?.isNonInventory || line?.isPreorder || allowPreorder;
+    const maxQty = canExceedStock ? 99999 : Math.max(1, Number(line?.stock || 1));
+    const val = Math.min(maxQty, parsed);
+    const becomesPreorder = !line?.isNonInventory && (line?.isPreorder || val > Number(line?.stock || 0));
+    setLines(prev =>
+      prev.map(l =>
+        l.productId === productId
+          ? { ...l, quantity: val, isPreorder: becomesPreorder }
+          : l
+      )
+    );
   };
 
   const updatePrice = (productId, price) => {
@@ -372,6 +403,7 @@ const InvoiceBuilder = () => {
         setLines([]);
         setCustomer({ name: '', phone: '' });
         setDiscount(0);
+        setAllowPreorder(false);
       }
     } catch (err) {
       console.error('Erreur lors de l\'encaissement:', err);
@@ -390,9 +422,13 @@ const InvoiceBuilder = () => {
           <span className="text-[0.7rem] font-semibold text-text-muted uppercase tracking-widest">{t('s.facture')}</span>
           <span className="text-primary font-black text-[1.1rem] ml-1">{nextInvoiceNumber}</span>
         </div>
-        <span className="text-[0.72rem] text-text-muted opacity-50">
-          {new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}
-        </span>
+        <div className="flex items-center gap-3">
+          <Button size="small" icon={<SettingOutlined />} onClick={() => setShowPrintSettings(true)}>Réglages impression</Button>
+          <span className="text-[0.72rem] text-text-muted opacity-50">
+            {new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}
+          </span>
+        </div>
+        {showPrintSettings && <PrintSettingsModal onClose={() => setShowPrintSettings(false)} />}
       </div>
 
       {/* Customer info */}
@@ -519,6 +555,17 @@ const InvoiceBuilder = () => {
               onChange={e => setSearch(e.target.value)}
             />
           </div>
+          <label
+            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-[0.72rem] font-bold cursor-pointer select-none shrink-0 transition-colors ${
+              allowPreorder
+                ? 'bg-purple-500/15 border-purple-500/40 text-purple-600 dark:text-purple-400'
+                : 'bg-black/[0.03] dark:bg-white/[0.03] border-black/10 dark:border-white/10 text-text-secondary'
+            }`}
+            title="Activer pour facturer un article actuellement en rupture (stock 0) en attente de réapprovisionnement"
+          >
+            <Switch size="small" checked={allowPreorder} onChange={setAllowPreorder} />
+            <span>Mode Précommande (rupture)</span>
+          </label>
         </div>
 
         {/* Dropdown results */}
@@ -582,21 +629,29 @@ const InvoiceBuilder = () => {
                 <tr key={line.productId} className="border-b border-black/5 dark:border-white/5 last:border-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
                   <td className="px-4 py-3">
                     <div className="font-semibold text-text-heading">{line.name}</div>
-                    <div className="flex items-center gap-2 mt-1">
-                      {line.storeName && (
-                        <div className="flex items-center gap-1">
-                          <ShopOutlined style={{ fontSize: 8 }} className="text-primary opacity-50" />
-                          <span className="text-[0.58rem] text-primary opacity-50">{line.storeName}</span>
-                        </div>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      {line.isPreorder ? (
+                        <Tag color="purple" className="m-0 border-none font-bold text-[0.62rem] px-1.5 py-0 leading-4">
+                          ⏳ Précommande (attente réappro — 0 impact stock)
+                        </Tag>
+                      ) : (
+                        <>
+                          {line.storeName && (
+                            <div className="flex items-center gap-1">
+                              <ShopOutlined style={{ fontSize: 8 }} className="text-primary opacity-50" />
+                              <span className="text-[0.58rem] text-primary opacity-50">{line.storeName}</span>
+                            </div>
+                          )}
+                          <span className="text-[0.58rem] font-bold text-text-muted opacity-40">
+                            {line.isNonInventory ? 'Hors-stock' : `Stock: ${line.stock}`}
+                          </span>
+                        </>
                       )}
-                      <span className="text-[0.58rem] font-bold text-text-muted opacity-40">
-                        {line.isNonInventory ? 'Hors-stock' : `Stock: ${line.stock}`}
-                      </span>
                     </div>
                   </td>
                   <td className="px-3 py-3 text-center">
                     <input
-                      type="number" min={1} max={line.isNonInventory ? 99999 : line.stock}
+                      type="number" min={1} max={(line.isNonInventory || line.isPreorder || allowPreorder) ? 99999 : Math.max(1, Number(line.stock || 1))}
                       className="w-16 text-center bg-white dark:bg-black/20 border border-black/15 dark:border-white/10 rounded-lg px-2 py-1 text-text-heading font-bold focus:outline-none focus:border-primary/50"
                       value={line.quantity}
                       onChange={e => updateQty(line.productId, e.target.value)}

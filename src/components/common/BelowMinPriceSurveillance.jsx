@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useT } from '../../i18n/I18nContext';
 import { formatPrice } from '../../context/StoreContext';
-import { useSales, useStores } from '../../hooks';
+import { useSales, useStores, useProducts } from '../../hooks';
 import { Table, Toolbar, SearchInput, Select } from '../ui';
 import { 
   AlertOutlined, 
@@ -12,40 +12,95 @@ import {
   UserOutlined, 
   FileTextOutlined,
   CalendarOutlined,
-  ArrowDownOutlined
+  ArrowDownOutlined,
+  SettingOutlined
 } from '@ant-design/icons';
-import { Tag, Button, Modal, Tooltip } from 'antd';
+import { Tag, Button, Modal, Tooltip, DatePicker, ConfigProvider } from 'antd';
+import frFR from 'antd/locale/fr_FR';
+import dayjs from 'dayjs';
+import 'dayjs/locale/fr';
 import InvoicePrintTemplate from '../cashier/InvoicePrintTemplate';
+import PrintSettingsModal from '../cashier/PrintSettingsModal';
+import { printInvoice } from '../../utils/printInvoice';
+import useInvoicePrintSettings from '../../hooks/useInvoicePrintSettings';
+import { fetchProductPriceHistory } from '../../services/supabaseData';
+import { readLocalPriceHistory, resolveEffectiveMinPrice } from '../../utils/priceHistory';
+
+dayjs.locale('fr');
+const { RangePicker } = DatePicker;
 
 const BelowMinPriceSurveillance = () => {
   const t = useT();
   const { allSales } = useSales();
   const { stores } = useStores();
+  const { allProducts = [] } = useProducts();
+  const { settings: printSettings } = useInvoicePrintSettings();
 
   const [search, setSearch] = useState('');
   const [filterStore, setFilterStore] = useState('Tous');
+  // Par défaut null = afficher toutes les factures avant de choisir une plage de dates
+  const [dateRange, setDateRange] = useState(null);
+  const [priceHistory, setPriceHistory] = useState(() => readLocalPriceHistory());
   const [selectedSale, setSelectedSale] = useState(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
 
-  // Extract all sales containing items sold below minimum price
+  // Charger l'historique des hausses/modifications de prix catalogue (Supabase + local)
+  useEffect(() => {
+    let mounted = true;
+    fetchProductPriceHistory()
+      .then((hist) => {
+        if (mounted && Array.isArray(hist)) setPriceHistory(hist);
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, [allProducts]);
+
+  // Index du catalogue produits pour retrouver le prix minimum même lorsque sale_items ne stocke pas min_price
+  const productLookup = useMemo(() => {
+    const byId = new Map();
+    const byStoreAndName = new Map();
+    const byName = new Map();
+    (allProducts || []).forEach(p => {
+      if (p.id !== undefined && p.id !== null) byId.set(String(p.id), p);
+      if (p._id !== undefined && p._id !== null) byId.set(String(p._id), p);
+      const normName = String(p.name || '').toLowerCase().trim();
+      if (normName) {
+        if (p.storeId !== undefined && p.storeId !== null) {
+          byStoreAndName.set(`${p.storeId}:${normName}`, p);
+        }
+        if (!byName.has(normName) || Number(p.minPrice ?? p.price ?? 0) > 0) {
+          byName.set(normName, p);
+        }
+      }
+    });
+    return { byId, byStoreAndName, byName };
+  }, [allProducts]);
+
+  // Extract all sales containing items sold below minimum price (respecting historical price changes)
   const belowMinSales = useMemo(() => {
     const list = [];
 
     (allSales || []).forEach(sale => {
       if (sale.status === 'cancelled' || sale.type === 'return') return;
 
-      const belowMinItems = (sale.items || []).filter(item => {
-        // Look for minPrice, fallback to item.price if non-inventory/flexible or not set
-        const minP = item.minPrice !== undefined && item.minPrice !== null ? item.minPrice : item.price;
-        // Check if unit price sold is strictly less than minPrice
-        return minP > 0 && item.price < minP;
-      });
+      const belowMinItems = (sale.items || [])
+        .map(item => {
+          const minP = resolveEffectiveMinPrice({
+            item,
+            saleDate: sale.date,
+            saleStoreId: sale.storeId,
+            productLookup,
+            priceHistory,
+          });
+          const soldP = Number(item.price || 0);
+          return { ...item, _resolvedMinPrice: minP, _soldPrice: soldP };
+        })
+        .filter(item => item._resolvedMinPrice > 0 && (item._resolvedMinPrice - item._soldPrice) > 0.01);
 
       if (belowMinItems.length > 0) {
-        // Calculate total loss or gap from minimum price
         const totalGap = belowMinItems.reduce((acc, item) => {
-          const minP = item.minPrice !== undefined && item.minPrice !== null ? item.minPrice : item.price;
-          return acc + ((minP - item.price) * item.quantity);
+          return acc + ((item._resolvedMinPrice - item._soldPrice) * Number(item.quantity || 0));
         }, 0);
 
         list.push({
@@ -58,10 +113,13 @@ const BelowMinPriceSurveillance = () => {
     });
 
     return list.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [allSales]);
+  }, [allSales, productLookup, priceHistory]);
 
-  // Apply filters
+  // Apply filters (recherche, magasin, plage de dates)
   const filteredSales = useMemo(() => {
+    const startMs = dateRange?.[0] ? dateRange[0].startOf('day').valueOf() : null;
+    const endMs = dateRange?.[1] ? dateRange[1].endOf('day').valueOf() : null;
+
     return belowMinSales.filter(sale => {
       const q = search.toLowerCase().trim();
       const matchSearch = !q || 
@@ -73,9 +131,15 @@ const BelowMinPriceSurveillance = () => {
       const saleStoreStr = String(sale.storeId || '');
       const matchStore = filterStore === 'Tous' || saleStoreStr === String(filterStore);
 
-      return matchSearch && matchStore;
+      let matchDate = true;
+      if (startMs !== null && endMs !== null) {
+        const saleMs = new Date(sale.date).getTime();
+        matchDate = !Number.isNaN(saleMs) && saleMs >= startMs && saleMs <= endMs;
+      }
+
+      return matchSearch && matchStore && matchDate;
     });
-  }, [belowMinSales, search, filterStore]);
+  }, [belowMinSales, search, filterStore, dateRange]);
 
   // Total gap across filtered results
   const totalDifference = useMemo(() => {
@@ -130,16 +194,17 @@ const BelowMinPriceSurveillance = () => {
       render: (_, row) => (
         <div className="space-y-1.5 py-1">
           {row.belowMinItems.map((item, idx) => {
-            const minP = item.minPrice !== undefined && item.minPrice !== null ? item.minPrice : item.price;
-            const diffPerUnit = minP - item.price;
+            const minP = item._resolvedMinPrice ?? item.minPrice ?? item.price;
+            const soldP = item._soldPrice ?? Number(item.price || 0);
+            const diffPerUnit = minP - soldP;
             return (
               <div key={idx} className="flex flex-wrap items-center gap-2 text-xs bg-amber-500/10 border border-amber-500/20 px-2.5 py-1.5 rounded-lg">
                 <span className="font-bold text-text-heading">{item.name}</span>
                 <span className="text-[0.7rem] text-text-muted">(Qté: {item.quantity})</span>
                 <span className="text-text-muted text-[0.7rem] line-through">Min: {formatPrice(minP)}</span>
-                <span className="font-black text-amber-600 dark:text-amber-400">Vendu: {formatPrice(item.price)}</span>
+                <span className="font-black text-amber-600 dark:text-amber-400">Vendu: {formatPrice(soldP)}</span>
                 <Tag color="orange" className="font-bold text-[0.65rem] m-0">
-                  -{formatPrice(diffPerUnit * item.quantity)}
+                  -{formatPrice(diffPerUnit * Number(item.quantity || 0))}
                 </Tag>
               </div>
             );
@@ -221,31 +286,48 @@ const BelowMinPriceSurveillance = () => {
       </div>
 
       {/* Toolbar filters */}
-      <Toolbar
-        right={
-          <span className="text-xs text-text-muted tabular-nums font-semibold">
-            {filteredSales.length} facture(s) trouvée(s)
-          </span>
-        }
-      >
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          placeholder="Rechercher facture, client, caissier, article..."
-          width={320}
-        />
-        {stores.length > 1 && (
-          <Select
-            value={filterStore}
-            onChange={setFilterStore}
-            options={[
-              { value: 'Tous', label: 'Tous les magasins' },
-              ...stores.map(s => ({ value: s.id, label: s.name }))
-            ]}
-            width={180}
+      <ConfigProvider locale={frFR}>
+        <Toolbar
+          right={
+            <span className="text-xs text-text-muted tabular-nums font-semibold">
+              {filteredSales.length} facture(s) trouvée(s)
+            </span>
+          }
+        >
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Rechercher facture, client, caissier, article..."
+            width={280}
           />
-        )}
-      </Toolbar>
+          <RangePicker
+            value={dateRange}
+            onChange={setDateRange}
+            allowClear
+            format="DD/MM/YYYY"
+            placeholder={['Toutes dates (Début)', 'Fin']}
+            presets={[
+              { label: "Aujourd'hui", value: [dayjs().startOf('day'), dayjs().endOf('day')] },
+              { label: 'Hier', value: [dayjs().subtract(1, 'day').startOf('day'), dayjs().subtract(1, 'day').endOf('day')] },
+              { label: 'Cette semaine', value: [dayjs().startOf('week'), dayjs().endOf('week')] },
+              { label: 'Ce mois', value: [dayjs().startOf('month'), dayjs().endOf('month')] },
+              { label: 'Le mois dernier', value: [dayjs().subtract(1, 'month').startOf('month'), dayjs().subtract(1, 'month').endOf('month')] },
+              { label: 'Cette année', value: [dayjs().startOf('year'), dayjs().endOf('year')] },
+            ]}
+          />
+          {stores.length > 1 && (
+            <Select
+              value={filterStore}
+              onChange={setFilterStore}
+              options={[
+                { value: 'Tous', label: 'Tous les magasins' },
+                ...stores.map(s => ({ value: s.id, label: s.name }))
+              ]}
+              width={180}
+            />
+          )}
+        </Toolbar>
+      </ConfigProvider>
 
       {/* Table */}
       <div className="glass-panel rounded-2xl overflow-hidden border border-black/5 dark:border-white/5">
@@ -272,11 +354,14 @@ const BelowMinPriceSurveillance = () => {
             }}>
               Fermer
             </Button>,
+            <Button key="settings" icon={<SettingOutlined />} onClick={() => setShowPrintSettings(true)}>
+              Réglages impression
+            </Button>,
             <Button
               key="print"
               type="primary"
               icon={<PrinterOutlined />}
-              onClick={() => window.print()}
+              onClick={() => printInvoice('invoice-print-area', printSettings)}
             >
               Imprimer
             </Button>
@@ -286,6 +371,9 @@ const BelowMinPriceSurveillance = () => {
           <div className="p-4 bg-white text-black rounded-xl">
             <InvoicePrintTemplate sale={selectedSale} />
           </div>
+          {showPrintSettings && (
+            <PrintSettingsModal sale={selectedSale} onClose={() => setShowPrintSettings(false)} />
+          )}
         </Modal>
       )}
     </div>

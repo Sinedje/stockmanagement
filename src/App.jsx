@@ -81,7 +81,8 @@ const RoleDashboard = () => {
 
   switch (currentUser?.role) {
     case 'superadmin':  return <SuperAdminDashboard />;
-    case 'ceo':         return <CEODashboard />;
+    case 'ceo':
+    case 'admin':       return <CEODashboard />;
     case 'manager':     return <ManagerDashboard />;
     case 'accountant':  return <AccountantDashboard />;
     case 'storekeeper': return <StorekeeperDashboard />;

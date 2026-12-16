@@ -22,7 +22,9 @@ import UserManagement from '../components/ceo/UserManagement';
 import CompanySettings from '../components/ceo/CompanySettings';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
 import ProductTrackingPanel from '../components/manager/ProductTrackingPanel';
-import { AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SafetyCertificateOutlined, SettingOutlined, ShopOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
+import CustomerStatsPanel from '../components/manager/CustomerStatsPanel';
+import BusinessAnalyticsPanel from '../components/manager/BusinessAnalyticsPanel';
+import { LineChartOutlined, AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SafetyCertificateOutlined, SettingOutlined, ShopOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
 import { useT } from '../i18n/I18nContext';
 import { useStores, useProducts } from '../hooks';
 
@@ -70,6 +72,8 @@ const sidebarItems = [
     children: [
       { id: 'financial', labelKey: 'nav.financial', icon: WalletOutlined },
       { id: 'customers', label: 'Clients & Dépôts', icon: TeamOutlined },
+      { id: 'customer_stats', label: 'Statistiques clients', icon: LineChartOutlined },
+      { id: 'analytics', label: 'Analyses avancées', icon: BarChartOutlined },
       { id: 'reports', labelKey: 'nav.reports', icon: BarChartOutlined },
     ],
   },
@@ -123,6 +127,8 @@ const CEODashboard = () => {
     deliveries: t('s.suivi_des_livraisons'),
     financial: 'Bilan de Caisse Global',
     customers: 'Clients & État des Dépôts',
+    customer_stats: 'Statistiques clients',
+    analytics: 'Analyses avancées (Articles, Caissiers, Périodes)',
     reports: t('s.liste_des_bilans_de_caisse'),
     releases: t('s.bons_de_sortie_marchandises'),
     breakage: 'Casses & Reconditionnement',
@@ -146,6 +152,8 @@ const CEODashboard = () => {
     deliveries: t('s.suivi_en_temps_reel_des_sorties_de_stock_par'),
     financial: t('s.suivi_financier_de_tous_les_points_de_vente_'),
     customers: 'Suivi en temps réel des comptes clients, dépôts disponibles et dépôts utilisés',
+    customer_stats: 'Achats, montants, panier moyen, fréquence, articles préférés, créances et segmentation des clients',
+    analytics: 'Statistiques par article (rotation & dormants), classement par caissier et comparaison de périodes',
     reports: 'Consulter l\'historique des clôtures journalières',
     releases: t('s.suivi_et_export_des_sorties_marchandises'),
     breakage: t('s.gerez_vos_cartons_endommages_et_le_reconditi'),
@@ -163,7 +171,7 @@ const CEODashboard = () => {
       items={items}
       activeItem={activeTab}
       onItemClick={setActiveTab}
-      title={activeTab === 'customers' ? titles.customers : t(`nav.${activeTab}`)}
+      title={['customers', 'customer_stats', 'analytics'].includes(activeTab) ? titles[activeTab] : t(`nav.${activeTab}`)}
       subtitle={subtitles[activeTab]}
     >
       {activeTab === 'dashboard' && <DashboardHome onNavigate={setActiveTab} availableTabs={availableTabs} />}
@@ -178,6 +186,8 @@ const CEODashboard = () => {
       {activeTab === 'deliveries' && <ManagerDeliveries />}
       {activeTab === 'financial' && <GlobalFinancialReport />}
       {activeTab === 'customers' && <CustomerList />}
+      {activeTab === 'customer_stats' && <CustomerStatsPanel />}
+      {activeTab === 'analytics' && <BusinessAnalyticsPanel />}
       {activeTab === 'reports' && <ClosureHistory />}
       {activeTab === 'releases' && <ReleaseNotes />}
       {activeTab === 'breakage' && <BreakagePanel />}

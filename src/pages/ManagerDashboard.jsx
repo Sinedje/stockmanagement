@@ -1,5 +1,4 @@
 import { useSectionRoute } from '../routes/sections';
-import NotificationsPanel from '../notifications/NotificationsPanel';
 import React from 'react';
 import DashboardLayout from '../components/layouts/DashboardLayout';
 import DashboardHome from '../components/manager/DashboardHome';
@@ -20,7 +19,10 @@ import BreakagePanel from '../components/manager/BreakagePanel';
 import PendingInvoicesPanel from '../components/manager/PendingInvoicesPanel';
 import BelowMinPriceSurveillance from '../components/common/BelowMinPriceSurveillance';
 import ProductTrackingPanel from '../components/manager/ProductTrackingPanel';
-import { AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SettingOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
+import CustomerStatsPanel from '../components/manager/CustomerStatsPanel';
+import BusinessAnalyticsPanel from '../components/manager/BusinessAnalyticsPanel';
+import { LineChartOutlined, AlertOutlined, AppstoreOutlined, AuditOutlined, BankOutlined, BarChartOutlined, CarOutlined, CompassOutlined, DashboardOutlined, DropboxOutlined, FileDoneOutlined, FileSearchOutlined, FileTextOutlined, HistoryOutlined, HomeOutlined, PlusCircleOutlined, RiseOutlined, SettingOutlined, ShoppingOutlined, SwapOutlined, TeamOutlined, WalletOutlined } from '@ant-design/icons';
+import { useAuth } from '../context/AuthContext';
 import { useT } from '../i18n/I18nContext';
 import { useStores, useProducts } from '../hooks';
 
@@ -67,6 +69,8 @@ const sidebarItems = [
     children: [
       { id: 'financial', labelKey: 'nav.financial', icon: WalletOutlined },
       { id: 'customers', label: 'Clients & Dépôts', icon: TeamOutlined },
+      { id: 'customer_stats', label: 'Statistiques clients', icon: LineChartOutlined },
+      { id: 'analytics', label: 'Analyses avancées', icon: BarChartOutlined },
       { id: 'reports', labelKey: 'nav.reports', icon: BarChartOutlined },
     ],
   },
@@ -86,27 +90,28 @@ const sidebarItems = [
 const availableTabs = sidebarItems.flatMap(node => node.children ? node.children.map(c => c.id) : [node.id]);
 
 // Sections adressables pour ce rôle : une URL hors de cette liste retombe sur l'accueil.
-const SECTIONS = [...availableTabs, 'notifications'];
+const SECTIONS = availableTabs;
 
 const ManagerDashboard = () => {
-  const t = useT();
-  const { activeStoreId, transfers } = useStores();
-  const { lowStockProducts } = useProducts();
-  const [activeTab, setActiveTab] = useSectionRoute(SECTIONS, 'dashboard');
+    const t = useT();
+    const { logout } = useAuth();
+    const { activeStore, activeStoreId, transfers } = useStores();
+    const { lowStockProducts } = useProducts();
+    const [activeTab, setActiveTab] = useSectionRoute(SECTIONS, 'dashboard');
 
-  const pendingIncomingTransfers = transfers.filter(t => t.toStoreId === activeStoreId && t.status === 'in_transit').length;
+    const pendingIncomingTransfers = transfers.filter(t => t.toStoreId === activeStoreId && t.status === 'in_transit').length;
 
-  const badges = {
-    inventory: lowStockProducts.length || undefined,
-    transfers: pendingIncomingTransfers || undefined,
-  };
+    const badges = {
+        inventory: lowStockProducts.length || undefined,
+        transfers: pendingIncomingTransfers || undefined,
+    };
 
-  // `labelKey` est résolu ici : la navigation suit la langue choisie.
-  const localise = (node) => ({ ...node, label: node.labelKey ? t(node.labelKey) : node.label });
-  const withBadge = (node) => (badges[node.id] ? { ...localise(node), badge: badges[node.id] } : localise(node));
-  const items = sidebarItems.map(group =>
-    group.children ? { ...localise(group), children: group.children.map(withBadge) } : withBadge(group)
-  );
+    // `labelKey` est résolu ici : la navigation suit la langue choisie.
+    const localise = (node) => ({ ...node, label: node.labelKey ? t(node.labelKey) : node.label });
+    const withBadge = (node) => (badges[node.id] ? { ...localise(node), badge: badges[node.id] } : localise(node));
+    const items = sidebarItems.map(group =>
+        group.children ? { ...localise(group), children: group.children.map(withBadge) } : withBadge(group)
+    );
 
   const titles = { 
     dashboard: t('s.tableau_de_bord'), 
@@ -118,6 +123,8 @@ const ManagerDashboard = () => {
     deliveries: t('s.suivi_des_livraisons'),
     financial: 'Bilan de Caisse Global',
     customers: 'Clients & État des Dépôts',
+    customer_stats: 'Statistiques clients',
+    analytics: 'Analyses avancées (Articles, Caissiers, Périodes)',
     reports: t('s.liste_des_bilans_de_caisse'),
     releases: t('s.bons_de_sortie_marchandises'),
     breakage: 'Casses & Reconditionnement',
@@ -138,6 +145,8 @@ const ManagerDashboard = () => {
     deliveries: t('s.suivi_en_temps_reel_des_sorties_de_stock_par'),
     financial: t('s.suivi_financier_de_tous_les_points_de_vente_'),
     customers: 'Suivi en temps réel des comptes clients, dépôts disponibles et dépôts utilisés',
+    customer_stats: 'Achats, montants, panier moyen, fréquence, articles préférés, créances et segmentation des clients',
+    analytics: 'Statistiques par article (rotation & dormants), classement par caissier et comparaison de périodes',
     reports: 'Consulter l\'historique des clôtures journalières',
     releases: t('s.suivi_et_export_des_sorties_marchandises'),
     breakage: t('s.gerez_vos_cartons_endommages_et_le_reconditi'),
@@ -153,7 +162,7 @@ const ManagerDashboard = () => {
       items={items}
       activeItem={activeTab}
       onItemClick={setActiveTab}
-      title={activeTab === 'customers' ? titles.customers : t(`nav.${activeTab}`)}
+      title={['customers', 'customer_stats', 'analytics'].includes(activeTab) ? titles[activeTab] : t(`nav.${activeTab}`)}
       subtitle={subtitles[activeTab]}
     >
       {activeTab === 'dashboard' && <DashboardHome onNavigate={setActiveTab} availableTabs={availableTabs} />}
@@ -168,6 +177,8 @@ const ManagerDashboard = () => {
       {activeTab === 'deliveries' && <ManagerDeliveries />}
       {activeTab === 'financial' && <GlobalFinancialReport />}
       {activeTab === 'customers' && <CustomerList />}
+      {activeTab === 'customer_stats' && <CustomerStatsPanel />}
+      {activeTab === 'analytics' && <BusinessAnalyticsPanel />}
       {activeTab === 'reports' && <ClosureHistory />}
       {activeTab === 'releases' && <ReleaseNotes />}
       {activeTab === 'breakage' && <BreakagePanel />}

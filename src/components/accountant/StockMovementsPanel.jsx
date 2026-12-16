@@ -19,8 +19,17 @@ const StockEntriesTab = () => {
   const { allProducts = [] } = useProducts();
   const [search, setSearch] = useState('');
   const [selectedStore, setSelectedStore] = useState('all');
+  const [selectedCreator, setSelectedCreator] = useState('all');
   const [dateRange, setDateRange] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
+
+  const creatorOptions = useMemo(() => {
+    const set = new Set();
+    (stockEntries || []).forEach(e => {
+      if (e.createdBy && String(e.createdBy).trim()) set.add(String(e.createdBy).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [stockEntries]);
 
   const productLookup = useMemo(() => {
     const map = new Map();
@@ -65,6 +74,9 @@ const StockEntriesTab = () => {
     if (selectedStore !== 'all') {
       result = result.filter(e => String(e.storeId) === String(selectedStore));
     }
+    if (selectedCreator !== 'all') {
+      result = result.filter(e => String(e.createdBy || '').trim() === String(selectedCreator));
+    }
     if (search) {
       const term = search.toLowerCase();
       result = result.filter(e =>
@@ -76,7 +88,7 @@ const StockEntriesTab = () => {
       );
     }
     return result.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [enrichedEntries, dateRange, selectedStore, search]);
+  }, [enrichedEntries, dateRange, selectedStore, selectedCreator, search]);
 
   const activeEntries = filtered.filter(e => e.status !== 'cancelled');
   const totalCost = activeEntries.reduce((s, e) => s + (e.totalCost || 0), 0);
@@ -112,6 +124,15 @@ const StockEntriesTab = () => {
           options={[
             { value: 'all', label: t('s.tous_les_magasins') },
             ...stores.map(s => ({ value: s.id.toString(), label: s.name }))
+          ]}
+        />
+        <Select
+          value={selectedCreator}
+          onChange={setSelectedCreator}
+          className="h-10 min-w-[180px]"
+          options={[
+            { value: 'all', label: 'Tous les initiateurs' },
+            ...creatorOptions.map(c => ({ value: c, label: c }))
           ]}
         />
       </div>

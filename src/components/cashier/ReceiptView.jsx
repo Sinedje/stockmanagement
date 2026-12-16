@@ -1,16 +1,20 @@
 import { useT } from '../../i18n/I18nContext';
-import React from 'react';
+import React, { useState } from 'react';
 import Modal from '../common/Modal';
 import InvoicePrintTemplate from './InvoicePrintTemplate';
+import PrintSettingsModal from './PrintSettingsModal';
 import { printInvoice } from '../../utils/printInvoice';
+import useInvoicePrintSettings from '../../hooks/useInvoicePrintSettings';
 import { getEffectiveDeliveryStatus } from '../../utils/businessRules';
 import { useStores } from '../../hooks';
-import { PrinterOutlined, ShopOutlined, CheckCircleOutlined, ClockCircleOutlined, LockOutlined } from '@ant-design/icons';
+import { PrinterOutlined, SettingOutlined, ShopOutlined, CheckCircleOutlined, ClockCircleOutlined, LockOutlined } from '@ant-design/icons';
 import { Button, Tag } from 'antd';
 
 const ReceiptView = ({ sale, onClose, showDeliveryBreakdown = false, viewerStoreId = null }) => {
   const t = useT();
   const { stores = [] } = useStores();
+  const { settings: printSettings } = useInvoicePrintSettings();
+  const [showPrintSettings, setShowPrintSettings] = useState(false);
 
   if (!sale) return null;
 
@@ -84,7 +88,11 @@ const ReceiptView = ({ sale, onClose, showDeliveryBreakdown = false, viewerStore
           <div className="divide-y divide-black/5 dark:divide-white/5">
             {items.map((item, idx) => {
               const itemStoreId = item.storeId || sale.storeId;
-              const storeName = item.storeName || stores.find(s => String(s.id) === String(itemStoreId))?.name || 'Magasin principal';
+              const storeName = stores.find(s => String(s.id) === String(itemStoreId))?.name || item.storeName || 'Magasin principal';
+              const origStoreName = item.originStoreId
+                ? stores.find(s => String(s.id) === String(item.originStoreId))?.name
+                : null;
+              const wasRepatriated = Boolean(item.repatriatedAt || item.originStoreId || (Number(item.repatriatedQty) || 0) > 0);
               const isOwnStore = !viewerStoreId || !itemStoreId || String(itemStoreId) === String(viewerStoreId);
               const delivered = item.isDelivered ? item.quantity : (Number(item.quantityDelivered) || 0);
               const isDone = item.isDelivered || delivered >= item.quantity;
@@ -100,14 +108,22 @@ const ReceiptView = ({ sale, onClose, showDeliveryBreakdown = false, viewerStore
                           : 'bg-black/10 dark:bg-white/10 text-text-muted'
                       }`}>
                         <ShopOutlined style={{ fontSize: 10 }} />
-                        {storeName}
+                        Livraison : {storeName}
                         {viewerStoreId && (isOwnStore ? ' (Votre magasin)' : ' — Autre magasin (non déstockable ici)')}
                       </span>
+                      {wasRepatriated && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold text-[0.65rem] bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                          Déplacé{origStoreName ? ` de ${origStoreName}` : ''} → {storeName}
+                          {item.repatriatedQty ? ` (${item.repatriatedQty})` : ''}
+                          {item.repatriatedAt ? ` • le ${new Date(item.repatriatedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+                          {item.repatriatedBy ? ` • par ${item.repatriatedBy}` : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <Tag color={isDone ? 'success' : delivered > 0 ? 'warning' : 'default'} className="m-0 font-bold">
-                      {delivered} / {item.quantity} {isDone ? 'Livré' : delivered > 0 ? 'Partiel' : 'En attente'}
+                    <Tag color={isDone ? 'success' : wasRepatriated ? 'blue' : delivered > 0 ? 'warning' : 'default'} className="m-0 font-bold">
+                      {delivered} / {item.quantity} {isDone ? 'Livré' : wasRepatriated ? 'En boutique (attente client)' : delivered > 0 ? 'Partiel' : 'En attente'}
                     </Tag>
                   </div>
                 </div>
@@ -122,19 +138,33 @@ const ReceiptView = ({ sale, onClose, showDeliveryBreakdown = false, viewerStore
         <InvoicePrintTemplate sale={sale} />
       </div>
 
-      <div className="flex gap-4">
+      <div className="flex flex-wrap gap-3">
         <Button className="flex-1" onClick={onClose}>
           {t('s.fermer')}
+        </Button>
+        <Button
+          icon={<SettingOutlined style={{ fontSize: 15 }} />}
+          onClick={() => setShowPrintSettings(true)}
+          title="Configurer le format papier (21×12 cm), l'orientation et la taille de police pour ce poste"
+        >
+          Réglages impression
         </Button>
         <Button
           type="primary"
           className="flex-1 shadow-glow"
           icon={<PrinterOutlined style={{ fontSize: 16 }} />}
-          onClick={() => printInvoice('invoice-print-area')}
+          onClick={() => printInvoice('invoice-print-area', printSettings)}
         >
           Imprimer / PDF
         </Button>
       </div>
+
+      {showPrintSettings && (
+        <PrintSettingsModal
+          sale={sale}
+          onClose={() => setShowPrintSettings(false)}
+        />
+      )}
     </Modal>
   );
 };

@@ -3,18 +3,36 @@ import { Table } from '../ui';
 import React, { useState, useMemo } from 'react';
 import PrintHeader from '../common/PrintHeader';
 import { formatPrice } from '../../context/StoreContext';
-import { useSales } from '../../hooks';
+import { useAuth } from '../../context/AuthContext';
+import { useSales, useStores, useUsers } from '../../hooks';
 import { getEffectiveDeliveryStatus } from '../../utils/businessRules';
 import ReceiptView from '../cashier/ReceiptView';
-import { CarOutlined, ExclamationCircleOutlined, EyeOutlined, FileTextOutlined, PrinterOutlined, SearchOutlined, WalletOutlined } from '@ant-design/icons';
+import RepatriateModal from '../common/RepatriateModal';
+import LegacyReceivableModal from './LegacyReceivableModal';
+import {
+  getBillingStoreId,
+  getRepatriatableItems,
+  getRepatriatedWaitingDays,
+  isRepatriatedWaitingClient,
+  PICKUP_ALERT_DAYS,
+} from '../../utils/repatriationRules';
+import { CarOutlined, ExclamationCircleOutlined, EyeOutlined, FileTextOutlined, PlusCircleOutlined, PrinterOutlined, SearchOutlined, ShopOutlined, SwapOutlined, WalletOutlined } from '@ant-design/icons';
 import { Button, Tag } from 'antd';
 
 const PendingInvoicesPanel = () => {
   const t = useT();
+  const { currentUser } = useAuth();
   const { allSales = [] } = useSales();
+  const { stores = [] } = useStores();
+  const { users = [] } = useUsers();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('pending'); // 'pending', 'payment', 'delivery', 'all_invoices'
   const [selectedSaleId, setSelectedSaleId] = useState(null);
+  const [repatriateSale, setRepatriateSale] = useState(null);
+  const [legacyReceivableOpen, setLegacyReceivableOpen] = useState(false);
+
+  const canManageRepatriation = ['ceo', 'admin', 'manager'].includes(currentUser?.role);
+  const storeName = (id) => stores.find((s) => String(s.id) === String(id))?.name || 'Magasin';
 
   const selectedSale = useMemo(
     () => allSales.find((s) => String(s.id) === String(selectedSaleId)) || null,
@@ -77,6 +95,48 @@ const PendingInvoicesPanel = () => {
       render: (val) => <span className="font-medium text-text-secondary text-[0.8rem]">{val}</span>
     },
     {
+      key: 'items',
+      title: 'Articles & Magasin de livraison',
+      render: (_, row) => (
+        <div className="space-y-1.5 min-w-[230px]">
+          {(row.items || []).map((item, idx) => {
+            const delStore = storeName(item.storeId || row.storeId);
+            const origStore = item.originStoreId ? storeName(item.originStoreId) : null;
+            const delivered = item.isDelivered ? item.quantity : (Number(item.quantityDelivered) || 0);
+            const isDone = Boolean(item.isDelivered) || delivered >= item.quantity;
+            const wasRepatriated = Boolean(item.repatriatedAt || item.originStoreId || (Number(item.repatriatedQty) || 0) > 0);
+            const waitDays = isRepatriatedWaitingClient(item) ? getRepatriatedWaitingDays(item, row) : 0;
+            const overdue = waitDays >= PICKUP_ALERT_DAYS;
+
+            return (
+              <div key={idx} className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] px-2.5 py-1.5 text-[0.72rem] space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-text-heading truncate">{item.quantity}x {item.name}</span>
+                  <span className={`font-bold shrink-0 ${isDone ? 'text-emerald-600' : 'text-amber-500'}`}>
+                    {delivered}/{item.quantity}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap text-[0.65rem]">
+                  <span className="inline-flex items-center gap-1 font-semibold text-primary">
+                    <ShopOutlined style={{ fontSize: 10 }} /> Livraison : {delStore}
+                  </span>
+                  {wasRepatriated && (
+                    <Tag color={overdue && !isDone ? 'error' : 'blue'} className="m-0 border-none font-bold text-[0.6rem] px-1.5 py-0 leading-4">
+                      {!isDone && overdue ? '⚠ ' : '📦 '}
+                      Déplacé{origStore ? ` de ${origStore}` : ''} → {delStore}
+                      {item.repatriatedAt ? ` • ${new Date(item.repatriatedAt).toLocaleDateString('fr-FR')}` : ''}
+                      {item.repatriatedBy ? ` (${item.repatriatedBy})` : ''}
+                      {!isDone ? ` • ${waitDays}j` : ''}
+                    </Tag>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )
+    },
+    {
       key: 'amounts',
       title: 'Finances',
       render: (_, row) => (
@@ -121,20 +181,41 @@ const PendingInvoicesPanel = () => {
       key: 'actions',
       title: t('s.actions'),
       align: 'right',
-      render: (_, row) => (
-        <Button
-          size="small"
-          icon={<EyeOutlined style={{ fontSize: 14 }} />}
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedSaleId(row.id);
-          }}
-          className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white font-semibold"
-          title={t('s.voir_la_facture')}
-        >
-          Voir / PDF
-        </Button>
-      )
+      render: (_, row) => {
+        const billingId = getBillingStoreId(row, users);
+        const billingName = storeName(billingId);
+        const isLocked = (row.paymentStatus === 'unpaid' || row.paymentStatus === 'partial') && !row.deliveryUnlocked;
+        const canRepatriate =
+          canManageRepatriation &&
+          !isLocked &&
+          getRepatriatableItems(row, users, { destStoreId: billingId }).length > 0;
+
+        return (
+          <div className="flex items-center justify-end gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
+            {canRepatriate && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<SwapOutlined style={{ fontSize: 13 }} />}
+                onClick={() => setRepatriateSale(row)}
+                className="bg-blue-600 hover:bg-blue-700 border-none text-white font-bold text-xs"
+                title={`Déplacement interne vers ${billingName}`}
+              >
+                Déplacement interne
+              </Button>
+            )}
+            <Button
+              size="small"
+              icon={<EyeOutlined style={{ fontSize: 14 }} />}
+              onClick={() => setSelectedSaleId(row.id)}
+              className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white font-semibold"
+              title={t('s.voir_la_facture')}
+            >
+              Voir / PDF
+            </Button>
+          </div>
+        );
+      }
     }
   ];
 
@@ -200,6 +281,16 @@ const PendingInvoicesPanel = () => {
                 onChange={e => setSearchTerm(e.target.value)}
               />
             </div>
+            {canManageRepatriation && (
+              <Button
+                type="primary"
+                icon={<PlusCircleOutlined />}
+                onClick={() => setLegacyReceivableOpen(true)}
+                className="font-bold text-xs shrink-0"
+              >
+                Reprise ancienne créance
+              </Button>
+            )}
             <button
               onClick={() => window.print()}
               className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-xl font-bold hover:opacity-90 transition-opacity shadow-lg shadow-primary/30 shrink-0 text-xs"
@@ -236,6 +327,17 @@ const PendingInvoicesPanel = () => {
         />
       )}
 
+      <RepatriateModal
+        open={Boolean(repatriateSale)}
+        sale={repatriateSale}
+        onClose={() => setRepatriateSale(null)}
+      />
+
+      <LegacyReceivableModal
+        open={legacyReceivableOpen}
+        onClose={() => setLegacyReceivableOpen(false)}
+      />
+
       {/* Impression de la liste globale */}
       <div className="hidden print:block print-area">
         <div className="text-center mb-5">
@@ -249,7 +351,7 @@ const PendingInvoicesPanel = () => {
               <th>{t('s.date')}</th>
               <th>{t('s.client')}</th>
               <th>{t('s.caissier')}</th>
-              <th>Articles</th>
+              <th>Articles, Magasin de livraison & Déplacement interne</th>
               <th>{t('s.total')}</th>
               <th>{t('s.paye_2')}</th>
               <th>{t('s.reste')}</th>
@@ -264,10 +366,38 @@ const PendingInvoicesPanel = () => {
                 <tr key={sale.id}>
                   <td><strong>{sale.invoiceNumber || `#${sale.id}`}</strong></td>
                   <td>{new Date(sale.date).toLocaleDateString('fr-FR')}</td>
-                  <td>{sale.customerName || 'Passager'}</td>
+                  <td>
+                    <div><strong>{sale.customerName || 'Passager'}</strong></div>
+                    {sale.customerPhone && <div style={{ fontSize: '7.5pt' }}>{sale.customerPhone}</div>}
+                  </td>
                   <td>{sale.cashier}</td>
                   <td>
-                    {(sale.items || []).map(i => `${i.name} (x${i.quantity})`).join(', ')}
+                    {(sale.items || []).map((i, idx) => {
+                      const delStore = storeName(i.storeId || sale.storeId);
+                      const origStore = i.originStoreId ? storeName(i.originStoreId) : null;
+                      const delivered = i.isDelivered ? i.quantity : (Number(i.quantityDelivered) || 0);
+                      const isDone = Boolean(i.isDelivered) || delivered >= i.quantity;
+                      const wasRepatriated = Boolean(i.repatriatedAt || i.originStoreId || (Number(i.repatriatedQty) || 0) > 0);
+                      const waitDays = wasRepatriated ? getRepatriatedWaitingDays(i, sale) : 0;
+                      return (
+                        <div key={idx} style={{ marginBottom: '4px', paddingBottom: '3px', borderBottom: idx < (sale.items.length - 1) ? '1px dashed #ccc' : 'none' }}>
+                          <div>
+                            • <strong>{i.quantity}x {i.name}</strong>{' '}
+                            <span style={{ fontWeight: 'bold', textDecoration: 'underline' }}>[Magasin : {delStore}]</span>{' '}
+                            <span>[{delivered}/{i.quantity} livré]</span>
+                          </div>
+                          {wasRepatriated && (
+                            <div style={{ marginLeft: '8px', fontSize: '7.5pt', fontWeight: 'bold' }}>
+                              ↳ DÉPLACEMENT INTERNE : {origStore ? `de ${origStore} → ` : ''}vers {delStore}
+                              {i.repatriatedQty ? ` | Qté : ${i.repatriatedQty}` : ''}
+                              {i.repatriatedAt ? ` | Le ${new Date(i.repatriatedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+                              {i.repatriatedBy ? ` | Par : ${i.repatriatedBy}` : ''}
+                              {!isDone ? ` | Attente client (${waitDays} j)` : ''}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </td>
                   <td>{formatPrice(sale.total)}</td>
                   <td>{formatPrice(sale.amountPaid ?? sale.total)}</td>

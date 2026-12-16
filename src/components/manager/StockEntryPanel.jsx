@@ -1,11 +1,14 @@
 import { useT } from '../../i18n/I18nContext';
+import { isCancellationExpired } from '../../utils/cancellationPolicy';
 import { Toolbar, Panel, SearchInput } from '../ui';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Pagination from '../common/Pagination';
 import { usePagination } from '../../hooks';
-import { formatPrice } from '../../context/StoreContext';
-import { useProducts, useStores, useSettings } from '../../hooks';
+import { formatPrice, useStore } from '../../context/StoreContext';
+import { useProducts, useSales, useStores, useSettings } from '../../hooks';
 import { getStockEntryItemMinPrice, computeStockEntrySummary, compareCategoriesByTileOrder } from '../../utils/businessRules';
+import { findMatchingPreordersForNames, getPendingPreorders } from '../../utils/preorderRules';
+import PreordersModal from './PreordersModal';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
 import MySelect from '../common/Select';
@@ -18,6 +21,8 @@ const StockEntryPanel = () => {
   const t = useT();
   const { products, allProducts, categories, bulkUpdateStock, receiveStock, addProduct, addCategory } = useProducts();
   const { stores, activeStoreId, stockEntries, currentUser, cancelStockEntry } = useStores();
+  const { syncAllData } = useStore();
+  const { allSales = [] } = useSales();
   const { companySettings } = useSettings();
   const [supplier, setSupplier] = useState('');
   const [noteNumber, setNoteNumber] = useState('');
@@ -30,7 +35,15 @@ const StockEntryPanel = () => {
   const [isSaved, setIsSaved] = useState(false);
   const [activeMode, setActiveMode] = useState('reception'); // 'reception', 'catalog', 'history'
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [preordersModalOpen, setPreordersModalOpen] = useState(false);
+  const [preorderHighlightNames, setPreorderHighlightNames] = useState([]);
   const canManageCategories = ['ceo', 'manager', 'admin'].includes(currentUser?.role);
+
+  const pendingPreorders = useMemo(() => getPendingPreorders(allSales), [allSales]);
+  const matchingPreorders = useMemo(
+    () => findMatchingPreordersForNames(allSales, entryItems.map((it) => it.name)),
+    [allSales, entryItems]
+  );
   const sortedCategories = useMemo(
     () => [...new Set((categories || []).filter(Boolean))].sort(compareCategoriesByTileOrder),
     [categories]
@@ -40,6 +53,22 @@ const StockEntryPanel = () => {
   const [historySearchTerm, setHistorySearchTerm] = useState('');
   const [selectedPastEntry, setSelectedPastEntry] = useState(null);
   const [historyStoreFilter, setHistoryStoreFilter] = useState('all');
+  const [historyCreatorFilter, setHistoryCreatorFilter] = useState('all');
+
+  // À l'ouverture de l'onglet Historique, resynchroniser en arrière-plan pour voir immédiatement les entrées initiées par d'autres utilisateurs
+  useEffect(() => {
+    if (activeMode === 'history' && typeof syncAllData === 'function') {
+      syncAllData({ silent: true });
+    }
+  }, [activeMode, syncAllData]);
+
+  const historyCreators = useMemo(() => {
+    const set = new Set();
+    (stockEntries || []).forEach(e => {
+      if (e.createdBy && String(e.createdBy).trim()) set.add(String(e.createdBy).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [stockEntries]);
 
   const currentStore = stores.find(s => String(s.id) === String(activeStoreId));
 
@@ -110,8 +139,13 @@ const StockEntryPanel = () => {
       .filter(entry => {
         if (historyStoreFilter === 'all') return true;
         return String(entry.storeId) === String(historyStoreFilter);
-      });
-  }, [stockEntries, historySearchTerm, historyStoreFilter, productLookup]);
+      })
+      .filter(entry => {
+        if (historyCreatorFilter === 'all') return true;
+        return String(entry.createdBy || '').trim() === String(historyCreatorFilter);
+      })
+      .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+  }, [stockEntries, historySearchTerm, historyStoreFilter, historyCreatorFilter, productLookup]);
 
   const addRow = (product) => {
     if (isSaved) return;
@@ -224,7 +258,16 @@ const StockEntryPanel = () => {
         createdBy: creatorName,
       });
       setIsSaved(true);
-      message.success('Entrée de stock enregistrée avec succès ! Vous pouvez maintenant imprimer le bon.');
+      const matchedAfter = findMatchingPreordersForNames(allSales, entryItems.map((it) => it.name));
+      if (matchedAfter.length > 0) {
+        setPreorderHighlightNames(entryItems.map((it) => it.name));
+        message.info(
+          `Entrée enregistrée ! ⏳ ${matchedAfter.length} précommande(s) client attendent ces articles — vous pouvez les affecter au stock dès maintenant.`,
+          6
+        );
+      } else {
+        message.success('Entrée de stock enregistrée avec succès ! Vous pouvez maintenant imprimer le bon.');
+      }
     } catch (err) {
       message.error(`Erreur lors de l'enregistrement : ${err.message}`);
     }
@@ -323,6 +366,15 @@ const StockEntryPanel = () => {
                   ...(stores || []).map(s => ({ value: String(s.id), label: s.name }))
                 ]}
               />
+              <Select
+                value={historyCreatorFilter}
+                onChange={setHistoryCreatorFilter}
+                className="h-10 min-w-[190px]"
+                options={[
+                  { value: 'all', label: 'Tous les initiateurs' },
+                  ...historyCreators.map(c => ({ value: c, label: c }))
+                ]}
+              />
             </div>
             <div className="text-xs text-text-muted font-bold">
               {filteredHistory.length} bon(s) trouvé(s)
@@ -409,6 +461,8 @@ const StockEntryPanel = () => {
                           {canCancelEntry && (
                             entry.status === 'cancelled' ? (
                               <span className="text-[0.65rem] font-bold text-red-500/70 italic px-2">Annulé</span>
+                            ) : isCancellationExpired(entry) ? (
+                              <span className="text-[0.65rem] font-bold text-text-muted italic px-2" title="Annulation impossible après 24 h">🔒 Verrouillé</span>
                             ) : (
                               <Popconfirm
                                 title="Annuler ce bon d'entrée ?"
@@ -449,6 +503,45 @@ const StockEntryPanel = () => {
       ) : (
         <div className="space-y-6">
       {/* Header Info */}
+      {(matchingPreorders.length > 0 || pendingPreorders.length > 0) && (
+        <div className="no-print rounded-xl bg-purple-500/10 border border-purple-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-purple-800 dark:text-purple-200 space-y-0.5">
+            {matchingPreorders.length > 0 ? (
+              <>
+                <div className="font-bold">
+                  ⏳ Alerte précommande : {matchingPreorders.length} ligne(s) client attendent un article de ce bon d'entrée !
+                </div>
+                <div className="text-[0.7rem] opacity-90">
+                  {matchingPreorders.slice(0, 3).map((m) => `${m.remaining}× ${m.item.name} (${m.sale.customerName || 'Client'} — #${m.sale.invoiceNumber})`).join(' • ')}
+                  {matchingPreorders.length > 3 ? ` … (+${matchingPreorders.length - 3})` : ''}
+                </div>
+              </>
+            ) : (
+              <div className="font-semibold">
+                ⏳ {pendingPreorders.length} précommande(s) client en attente de réapprovisionnement dans l'entreprise.
+              </div>
+            )}
+          </div>
+          <Button
+            size="small"
+            type="primary"
+            className="bg-purple-600 hover:bg-purple-700 border-none font-bold text-xs"
+            onClick={() => {
+              setPreorderHighlightNames(entryItems.map((it) => it.name));
+              setPreordersModalOpen(true);
+            }}
+          >
+            Affecter aux précommandes ({matchingPreorders.length > 0 ? matchingPreorders.length : pendingPreorders.length})
+          </Button>
+        </div>
+      )}
+
+      <PreordersModal
+        open={preordersModalOpen}
+        highlightNames={preorderHighlightNames}
+        onClose={() => setPreordersModalOpen(false)}
+      />
+
       <div className="glass-panel rounded-xl p-4 sm:p-5 shadow-sm no-print">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-2">
@@ -852,7 +945,7 @@ const StockEntryPanel = () => {
           footer={
             <div className="flex justify-between items-center w-full">
               <div>
-                {canCancelEntry && selectedPastEntry.status !== 'cancelled' && (
+                {canCancelEntry && selectedPastEntry.status !== 'cancelled' && !isCancellationExpired(selectedPastEntry) && (
                   <Popconfirm
                     title="Annuler ce bon d'entrée ?"
                     description="Les quantités seront automatiquement déduites des stocks théorique et physique. Le bon restera archivé avec le statut 'Annulé'."
@@ -1082,18 +1175,20 @@ const StockEntryPanel = () => {
           </div>
         )}
 
-        {/* Cadres Informations */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '25px', marginBottom: '20px' }}>
-          <div style={{ padding: '12px 16px', border: '1px solid #999', borderRadius: '8px', backgroundColor: '#fafafa' }}>
-            <p style={{ margin: '0 0 5px 0', fontSize: '8pt', fontWeight: 'bold', color: '#777', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('s.fournisseur')}</p>
-            <p style={{ margin: 0, fontSize: '13pt', fontWeight: 'bold', color: '#111' }}>{(activeMode === 'history' && selectedPastEntry) ? selectedPastEntry.supplier : (supplier || 'Non spécifié')}</p>
-          </div>
-          <div style={{ padding: '12px 16px', border: '1px solid #999', borderRadius: '8px', backgroundColor: '#fafafa' }}>
-            <p style={{ margin: '0 0 5px 0', fontSize: '8pt', fontWeight: 'bold', color: '#777', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('s.informations_bon')}</p>
-            <p style={{ margin: '0 0 4px 0', fontSize: '9.5pt' }}><strong>{t('s.n_bon_livraison')} :</strong> {(activeMode === 'history' && selectedPastEntry) ? (selectedPastEntry.noteNumber || selectedPastEntry.reference) : (noteNumber || 'N/A')}</p>
-            <p style={{ margin: '0 0 4px 0', fontSize: '9.5pt' }}><strong>{t('s.date_2')} :</strong> {(activeMode === 'history' && selectedPastEntry) ? new Date(selectedPastEntry.date).toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR')}</p>
-            <p style={{ margin: 0, fontSize: '9.5pt' }}><strong>{t('s.magasin_2')} :</strong> {(activeMode === 'history' && selectedPastEntry) ? stores.find(s => s.id === selectedPastEntry.storeId)?.name : currentStore?.name}</p>
-          </div>
+        {/* Informations du bon sur une seule ligne espacée (sans cadres) */}
+        <div style={{ textAlign: 'center', margin: '0 0 12px 0', fontSize: '9.5pt', color: '#111' }}>
+          <span style={{ marginRight: '20px' }}>
+            {t('s.fournisseur')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? selectedPastEntry.supplier : (supplier || 'Non spécifié')}</strong>
+          </span>
+          <span style={{ marginRight: '20px' }}>
+            {String(t('s.n_bon_livraison')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? (selectedPastEntry.noteNumber || selectedPastEntry.reference) : (noteNumber || 'N/A')}</strong>
+          </span>
+          <span style={{ marginRight: '20px' }}>
+            {String(t('s.date_2')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? new Date(selectedPastEntry.date).toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR')}</strong>
+          </span>
+          <span>
+            {String(t('s.magasin_2')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? stores.find(s => s.id === selectedPastEntry.storeId)?.name : currentStore?.name}</strong>
+          </span>
         </div>
 
         {/* Tableau Réception & Calcul Prix Minimum de Vente */}

@@ -111,10 +111,10 @@ const DeliveriesPanel = () => {
       message.warning('Veuillez saisir au moins une quantité supérieure à 0.');
       return;
     }
-    
+
     // Afficher un message de chargement
     const hideLoading = message.loading('Enregistrement de la sortie en cours...', 0);
-    
+
     try {
       await deliverPartial(selectedSale.id, currentUser?.storeId, deliveries);
       hideLoading();
@@ -214,7 +214,7 @@ const DeliveriesPanel = () => {
       render: (_, row) => {
         const myItems = row.items.filter(i => isMyStoreItem(i, row));
         const allDone = myItems.length > 0 && myItems.every(i => i.isDelivered || (i.quantityDelivered ?? 0) >= i.quantity);
-        
+
         const isBlocked = (row.paymentStatus === 'unpaid' || row.paymentStatus === 'partial') && !row.deliveryUnlocked;
 
         if (allDone) {

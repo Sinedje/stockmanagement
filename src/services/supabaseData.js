@@ -13,6 +13,7 @@
  */
 import { supabase } from '../lib/supabase';
 import { getNextSequentialRefundNumber } from '../utils/businessRules';
+import { mergePriceHistories, readLocalPriceHistory, recordPriceChangesLocal } from '../utils/priceHistory';
 
 const BUCKET = 'product-images';
 
@@ -75,6 +76,18 @@ export const fetchProducts = async (storeId) => {
   });
 };
 
+export const fetchProductPriceHistory = async () => {
+  const local = readLocalPriceHistory();
+  if (!supabase) return mergePriceHistories([], local);
+  try {
+    const rows = await list('product_price_history', (q) => q.order('changed_at', { ascending: true }));
+    return mergePriceHistories(rows, local);
+  } catch {
+    // Table non encore migrée (0028) : repli transparent sur l'historique local
+    return mergePriceHistories([], local);
+  }
+};
+
 /** Les comptes vivent dans `profiles` ; l'app les appelle « utilisateurs ». */
 export const fetchUsers = async () => {
   const rows = await list('profiles');
@@ -90,12 +103,56 @@ export const fetchUsers = async () => {
 export const fetchSales = async () => {
   const sales = await list('sales');
   if (!sales.length) return [];
-  const [items, payments] = await Promise.all([list('sale_items'), list('sale_payments')]);
+  const [items, payments, rapTransfers] = await Promise.all([
+    list('sale_items'),
+    list('sale_payments'),
+    supabase
+      ? supabase
+        .from('transfers')
+        .select('id, reference, from_store_id, to_store_id, created_by, date, transfer_items(name, quantity)')
+        .ilike('reference', 'RAP-%')
+        .then(({ data }) => data || [])
+        .catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  // Indexer les bons de rapatriement RAP-<FACTURE>-<CODE> pour enrichir les lignes même sans migration 0026
+  const rapByInvoice = new Map();
+  (rapTransfers || []).forEach((tr) => {
+    const ref = String(tr.reference || '');
+    const m = ref.match(/^RAP-(.+)-[A-Z0-9]{4}$/i);
+    if (!m) return;
+    const inv = m[1];
+    if (!rapByInvoice.has(inv)) rapByInvoice.set(inv, []);
+    rapByInvoice.get(inv).push(tr);
+  });
+
   const by = (rows, key) => rows.reduce((m, r) => ((m[r[key]] ||= []).push(r), m), {});
   const itemsBySale = by(items, 'saleId');
   const paymentsBySale = by(payments, 'saleId');
   return sales.map((s) => {
-    const saleItems = itemsBySale[s.id] || [];
+    const rawItems = itemsBySale[s.id] || [];
+    const saleRaps = s.invoiceNumber ? (rapByInvoice.get(s.invoiceNumber) || []) : [];
+    const saleItems = rawItems.map((it) => {
+      if (it.repatriatedAt || it.originStoreId || !saleRaps.length) return it;
+      const matchedTr = saleRaps.find(
+        (tr) =>
+          String(tr.to_store_id) === String(it.storeId) &&
+          (tr.transfer_items || []).some((ti) => String(ti.name || '').toLowerCase() === String(it.name || '').toLowerCase())
+      );
+      if (!matchedTr) return it;
+      const matchedLine = (matchedTr.transfer_items || []).find(
+        (ti) => String(ti.name || '').toLowerCase() === String(it.name || '').toLowerCase()
+      );
+      return {
+        ...it,
+        originStoreId: matchedTr.from_store_id,
+        repatriatedAt: matchedTr.date,
+        repatriatedBy: matchedTr.created_by || '',
+        repatriatedQty: Number(matchedLine?.quantity || it.quantity || 0),
+      };
+    });
+
     let deliveryStatus = s.deliveryStatus;
     if (saleItems.length > 0) {
       const allDelivered = saleItems.every((i) => i.isDelivered || (i.quantityDelivered || 0) >= i.quantity);
@@ -123,15 +180,15 @@ export const fetchCustomerTransactions = () => list('customer_transactions');
 
 /* ── Mouvements de stock ─────────────────────────────────────────────────── */
 
-const withLines = async (parentTable, lineTable, fk) => {
-  const parents = await list(parentTable);
+const withLines = async (parentTable, lineTable, fk, parentTweak) => {
+  const parents = await list(parentTable, parentTweak);
   if (!parents.length) return [];
   const lines = await list(lineTable);
   const byParent = lines.reduce((m, l) => ((m[l[fk]] ||= []).push(l), m), {});
   return parents.map((p) => ({ ...p, items: byParent[p.id] || [] }));
 };
 
-export const fetchTransfers = () => withLines('transfers', 'transfer_items', 'transferId');
+export const fetchTransfers = () => withLines('transfers', 'transfer_items', 'transferId', (q) => q.order('date', { ascending: false }));
 const ENTRY_MIN_PRICE_CACHE_KEY = 'stockEntryMinPrices_v1';
 
 const readEntryMinPriceCache = () => {
@@ -143,7 +200,7 @@ const readEntryMinPriceCache = () => {
 };
 
 export const fetchStockEntries = async () => {
-  const entries = await withLines('stock_entries', 'stock_entry_items', 'stockEntryId');
+  const entries = await withLines('stock_entries', 'stock_entry_items', 'stockEntryId', (q) => q.order('date', { ascending: false }));
   const minPriceCache = readEntryMinPriceCache();
   return entries.map((entry) => {
     const entryCache = minPriceCache[entry.id] || {};
@@ -358,6 +415,25 @@ export const updateProduct = async (id, p, options = {}) => {
 
   const patch = imagePath !== undefined ? { ...p, imagePath } : p;
 
+  // Mémoriser les anciens prix avant modification (pour l'historique local de Surveillance Prix Bas)
+  let previousPriceRows = [];
+  if (supabase && patch.price !== undefined) {
+    try {
+      const companyId = await currentCompanyId();
+      if (options.applyToAllStores && p.name) {
+        let prevQ = supabase.from('products').select('id, name, store_id, price').eq('name', p.name);
+        if (companyId) prevQ = prevQ.eq('company_id', companyId);
+        const { data } = await prevQ;
+        previousPriceRows = data || [];
+      } else {
+        const { data } = await supabase.from('products').select('id, name, store_id, price').eq('id', id).maybeSingle();
+        if (data) previousPriceRows = [data];
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   // 1. PROPAGATION AUTOMATIQUE DE L'IMAGE :
   // L'image d'un article est un attribut catalogue universel. Si une image est ajoutée,
   // modifiée ou supprimée dans un magasin (ex: Mokolo), elle s'applique AUTOMATIQUEMENT
@@ -395,6 +471,22 @@ export const updateProduct = async (id, p, options = {}) => {
   }
 
   const updated = await updateRow('products', id, patch, { drop: ['image', 'minPrice', 'min_price'] });
+
+  if (patch.price !== undefined && previousPriceRows.length > 0) {
+    const nextPrice = Number(patch.price);
+    recordPriceChangesLocal(
+      previousPriceRows
+        .filter((row) => Number(row.price || 0) !== nextPrice)
+        .map((row) => ({
+          productId: row.id,
+          productName: row.name || p.name || updated?.name || '',
+          storeId: row.store_id,
+          oldPrice: Number(row.price || 0),
+          newPrice: nextPrice,
+        }))
+    );
+  }
+
   return {
     ...updated,
     image_path: updated.imagePath || null,
@@ -507,11 +599,25 @@ export const bulkUpdateProductPrices = async ({
 
     updatedList.push({
       ...prod,
+      _oldPrice: Number(prod.price) || 0,
       cost: newCost,
       price: newPrice,
       updated_at: new Date().toISOString(),
     });
   }
+
+  // Enregistrer les changements de prix dans l'historique local (le trigger SQL le fait côté base si 0028 est appliqué)
+  recordPriceChangesLocal(
+    updatedList
+      .filter((p) => Number(p._oldPrice) !== Number(p.price))
+      .map((p) => ({
+        productId: p.id,
+        productName: p.name,
+        storeId: p.store_id,
+        oldPrice: Number(p._oldPrice),
+        newPrice: Number(p.price),
+      }))
+  );
 
   // Mise à jour par lots de 100
   const CHUNK_SIZE = 100;
@@ -652,7 +758,7 @@ export const renameCategory = async (oldName, newName) => {
   if (existingNew?.id) {
     let delOld = supabase.from('categories').delete().eq('name', oldTrimmed);
     if (companyId) delOld = delOld.eq('company_id', companyId);
-    await delOld.then(() => {}).catch(() => {});
+    await delOld.then(() => { }).catch(() => { });
   } else {
     let updCat = supabase
       .from('categories')
@@ -664,8 +770,8 @@ export const renameCategory = async (oldName, newName) => {
       await supabase
         .from('categories')
         .insert({ company_id: companyId, name: newTrimmed })
-        .then(() => {})
-        .catch(() => {});
+        .then(() => { })
+        .catch(() => { });
     }
   }
 
@@ -811,11 +917,11 @@ export const addCustomerDeposit = async (customerId, amount, method, reference, 
     method: method || 'Espèces',
     reference: reference || `DEP-${Math.floor(1000 + Math.random() * 9000)}`
   };
-  
+
   // Update balance
   const { data: customer } = await supabase.from('customers').select('balance').eq('id', customerId).single();
   await supabase.from('customers').update({ balance: (Number(customer?.balance) || 0) + Number(amount) }).eq('id', customerId);
-  
+
   const { data, error } = await supabase.from('customer_transactions').insert(tx).select().single();
   if (error) throw new Error(error.message);
   return camelize(data);
@@ -1079,10 +1185,10 @@ export const createRepackaging = async (r) => {
     ? r.sources
     : (r.brokenProductId || r.sourceProductId)
       ? [{
-          productId: r.brokenProductId || r.sourceProductId,
-          name: r.brokenProductName || r.sourceProductName || '',
-          quantity: Math.max(1, parseInt(r.brokenQty ?? r.sourceQuantity, 10) || 1),
-        }]
+        productId: r.brokenProductId || r.sourceProductId,
+        name: r.brokenProductName || r.sourceProductName || '',
+        quantity: Math.max(1, parseInt(r.brokenQty ?? r.sourceQuantity, 10) || 1),
+      }]
       : [];
 
   let totalCost = 0;
@@ -1244,18 +1350,51 @@ const rpc = async (fn, args) => {
 /** Les lignes imbriquées passent en snake_case comme le reste de la charge. */
 const snakeDeep = (v) =>
   Array.isArray(v) ? v.map(snakeDeep)
-  : v && typeof v === 'object' && !(v instanceof Date)
-    ? Object.fromEntries(Object.entries(v)
+    : v && typeof v === 'object' && !(v instanceof Date)
+      ? Object.fromEntries(Object.entries(v)
         .filter(([, x]) => x !== undefined)
         .map(([k, x]) => [toSnake(k), snakeDeep(x)]))
-  : v;
+      : v;
 
 export const createSale = async (sale) => {
   // La fonction SQL lit `payments` : sans cela, la répartition du règlement (espèces / dépôt client)
   // n'était pas conservée et ne pouvait plus être retrouvée dans le bilan de caisse.
   const paymentsList = sale.payments || sale.paymentHistory || [];
-  const payload = { ...sale, payments: paymentsList };
+  // Pour les lignes en précommande (rupture de stock), envoyer product_id/store_id à null afin que
+  // la RPC `create_sale` ne crée aucun stock négatif : le stock sera réservé lors de l'affectation au réappro.
+  const preparedItems = (sale.items || []).map((it) =>
+    it.isPreorder ? { ...it, productId: null, storeId: null } : it
+  );
+  const payload = { ...sale, items: preparedItems, payments: paymentsList };
   const id = await rpc('create_sale', { p_sale: snakeDeep(payload) });
+
+  // Marquer explicitement `is_preorder = true` sur les lignes précommandées (si migration 0027 appliquée)
+  const preorderNames = (sale.items || []).filter((it) => it.isPreorder).map((it) => it.name).filter(Boolean);
+  if (supabase && id && preorderNames.length > 0) {
+    await supabase
+      .from('sale_items')
+      .update({ is_preorder: true })
+      .eq('sale_id', id)
+      .is('product_id', null)
+      .in('name', preorderNames)
+      .then(() => {})
+      .catch(() => {});
+  }
+
+  // Figer `min_price` sur chaque ligne de la vente (si migration 0028 appliquée)
+  if (supabase && id && Array.isArray(sale.items) && sale.items.length > 0) {
+    for (const it of sale.items) {
+      const frozenMin = Number(it.minPrice ?? it.min_price ?? 0);
+      if (!(frozenMin > 0)) continue;
+      let q = supabase.from('sale_items').update({ min_price: frozenMin }).eq('sale_id', id);
+      if (it.productId && !it.isPreorder) {
+        q = q.eq('product_id', it.productId);
+      } else if (it.name) {
+        q = q.eq('name', it.name);
+      }
+      await q.then(() => {}).catch(() => {});
+    }
+  }
 
   // S'assurer que l'utilisation d'un dépôt client met immédiatement à jour `customers.balance`,
   // `customers.total_spent` et `customer_transactions` dans Supabase (pour la synchro temps réel
@@ -1267,12 +1406,12 @@ export const createSale = async (sale) => {
       const depositFromAccount = sale.accountPayment !== undefined && sale.accountPayment !== null
         ? Math.min(Number(sale.accountPayment || 0), total)
         : Math.min(
-            paymentsList
-              .filter(p => p.method === 'Compte Client')
-              .reduce((sum, p) => sum + Number(p.amount || 0), 0) ||
-              (sale.paymentMethod === 'Compte Client' ? Number(sale.amountPaid ?? total) : 0),
-            total
-          );
+          paymentsList
+            .filter(p => p.method === 'Compte Client')
+            .reduce((sum, p) => sum + Number(p.amount || 0), 0) ||
+          (sale.paymentMethod === 'Compte Client' ? Number(sale.amountPaid ?? total) : 0),
+          total
+        );
 
       const invRef = sale.invoiceNumber || sale.invoice_number || `VENTE-${id}`;
       let alreadyHandledByRpc = false;
@@ -1356,11 +1495,11 @@ export const cancelSale = async (saleId) => {
       const invRef = preSale.invoice_number || '';
       const { data: txRows } = invRef
         ? await supabase
-            .from('customer_transactions')
-            .select('id, amount')
-            .eq('customer_id', preSale.customer_id)
-            .eq('reference', invRef)
-            .eq('type', 'sale')
+          .from('customer_transactions')
+          .select('id, amount')
+          .eq('customer_id', preSale.customer_id)
+          .eq('reference', invRef)
+          .eq('type', 'sale')
         : { data: [] };
 
       const txDepositUsed = (txRows || []).reduce((sum, r) => sum + Math.abs(Number(r.amount || 0)), 0);
@@ -1477,44 +1616,60 @@ export const reconcileCustomerBalancesInDb = async (updates = []) => {
 };
 
 export const createStockEntry = async (entry) => {
+  // Sauvegarder les prix actuels du catalogue avant la RPC afin de ne jamais les écraser
+  // (même si l'ancienne migration 0015 est encore active sur l'instance Supabase).
+  const catalogSnapshot = new Map();
+  if (supabase && Array.isArray(entry.items) && entry.items.length > 0) {
+    const pids = [...new Set(entry.items.map(i => i.productId || i.product_id).filter(Boolean))];
+    if (pids.length > 0) {
+      const { data: existingProducts } = await supabase
+        .from('products')
+        .select('id, cost, price')
+        .in('id', pids);
+      (existingProducts || []).forEach(p => {
+        catalogSnapshot.set(String(p.id), { cost: p.cost, price: p.price });
+      });
+    }
+  }
+
   const id = await rpc('create_stock_entry', { p_entry: snakeDeep(entry) });
 
-  // S'assurer que le prix minimum / catalogue du produit et la ligne de bon d'entrée
-  // sont bien mis à jour, même si la migration 0015 n'a pas encore été exécutée côté Supabase.
+  // Conserver les prix d'entrée sur le bon (stock_entry_items + cache) sans modifier les prix du catalogue
   if (supabase && Array.isArray(entry.items) && entry.items.length > 0) {
-    const nowIso = new Date().toISOString();
     const cache = readEntryMinPriceCache();
     cache[id] = cache[id] || {};
 
     for (const item of entry.items) {
       const pid = item.productId || item.product_id;
       const minSell = Number(item.minSellingPrice ?? item.min_selling_price ?? 0);
-      const costVal = Number(item.cost || 0);
 
       if (minSell > 0) {
         if (pid) cache[id][pid] = minSell;
         if (item.name) cache[id][item.name] = minSell;
       }
 
-      if (pid && minSell > 0) {
-        // 1. Mettre à jour le prix (catalogue / prix minimum de vente) et le coût sur la fiche produit
-        await supabase
-          .from('products')
-          .update({
-            price: minSell,
-            ...(costVal > 0 ? { cost: costVal } : {}),
-            updated_at: nowIso,
-          })
-          .eq('id', pid);
+      if (pid) {
+        // Restaurer les prix catalogue si l'ancienne RPC les a modifiés
+        const prev = catalogSnapshot.get(String(pid));
+        if (prev) {
+          await supabase
+            .from('products')
+            .update({ cost: prev.cost, price: prev.price })
+            .eq('id', pid)
+            .then(() => { })
+            .catch(() => { });
+        }
 
-        // 2. Sauvegarder min_selling_price sur stock_entry_items si la colonne existe déjà
-        await supabase
-          .from('stock_entry_items')
-          .update({ min_selling_price: minSell })
-          .eq('stock_entry_id', id)
-          .eq('product_id', pid)
-          .then(() => {})
-          .catch(() => {});
+        // Sauvegarder min_selling_price uniquement sur la ligne du bon d'entrée
+        if (minSell > 0) {
+          await supabase
+            .from('stock_entry_items')
+            .update({ min_selling_price: minSell })
+            .eq('stock_entry_id', id)
+            .eq('product_id', pid)
+            .then(() => { })
+            .catch(() => { });
+        }
       }
     }
 
@@ -1527,8 +1682,8 @@ export const createStockEntry = async (entry) => {
           ...(entry.totalCost ? { total_cost: Number(entry.totalCost) } : {}),
         })
         .eq('id', id)
-        .then(() => {})
-        .catch(() => {});
+        .then(() => { })
+        .catch(() => { });
     }
 
     try {
@@ -1646,8 +1801,8 @@ export const createTransfer = async (transfer) => {
           })
           .eq('transfer_id', id)
           .eq('name', it.name)
-          .then(() => {})
-          .catch(() => {});
+          .then(() => { })
+          .catch(() => { });
       }
     }
   }
@@ -1782,6 +1937,336 @@ export const deliverPartial = async (saleId, storeId, deliveries) => {
   }
 
   return { saleId, storeId, deliveries, deliveryStatus: newStatus };
+};
+
+/**
+ * Déplacement interne (rapatriement) d'articles non livrés depuis leur magasin de stock
+ * vers la boutique de facturation (ou boutique de retrait), SANS marquer la facture « Livrée ».
+ *
+ * Effets comptables et physiques :
+ *  1. Magasin source : `physical_stock` diminue de `qty` (le `stock` théorique a déjà été déduit à la vente).
+ *  2. Boutique destination : `physical_stock` augmente de `qty`, SANS toucher au `stock` théorique vendable
+ *     (le colis est physiquement au sol en boutique pour l'inventaire, mais réservé au client).
+ *  3. `sale_items` : la ligne (ou la fraction rapatriée) pointe désormais sur la boutique destination
+ *     avec les métadonnées `origin_store_id`, `repatriated_at`, `repatriated_by`, `repatriated_qty`.
+ *  4. Trace un transfert interne complété `RAP-<FACTURE>-<CODE>` dans `transfers` + `transfer_items`.
+ */
+export const repatriateSaleItems = async (saleId, { destStoreId, performedBy = '', items = [] } = {}) => {
+  if (!supabase) throw new Error('Supabase non initialisé');
+  if (!saleId || !destStoreId) throw new Error('Facture ou boutique de destination manquante.');
+  if (!Array.isArray(items) || items.length === 0) throw new Error('Aucun article à déplacer.');
+
+  const companyId = await currentCompanyId();
+  const nowIso = new Date().toISOString();
+
+  const [{ data: saleRow }, { data: currentSaleItems, error: fetchErr }] = await Promise.all([
+    supabase.from('sales').select('id, invoice_number, store_id').eq('id', saleId).maybeSingle(),
+    supabase.from('sale_items').select('*').eq('sale_id', saleId),
+  ]);
+  if (fetchErr) throw new Error(`Erreur lecture articles : ${fetchErr.message}`);
+
+  const saleItemsList = currentSaleItems || [];
+  const invoiceNum = saleRow?.invoice_number || String(saleId).slice(0, 8);
+  const byFromStore = new Map();
+
+  for (const req of items) {
+    const reqQty = Number(req.qtyNow) || 0;
+    if (reqQty <= 0) continue;
+
+    const matchingItem = saleItemsList.find((it) =>
+      (req.itemId && String(it.id) === String(req.itemId)) ||
+      (!req.itemId && String(it.product_id) === String(req.productId) && (!req.fromStoreId || String(it.store_id) === String(req.fromStoreId)))
+    );
+    if (!matchingItem) continue;
+
+    const fromStoreId = matchingItem.store_id || req.fromStoreId;
+    if (!fromStoreId || String(fromStoreId) === String(destStoreId)) continue;
+
+    const ordered = Number(matchingItem.quantity || 0);
+    const alreadyDelivered = matchingItem.is_delivered
+      ? ordered
+      : Number(matchingItem.quantity_delivered || 0);
+    const undeliveredAtOrigin = Math.max(0, ordered - alreadyDelivered);
+    const qty = Math.min(reqQty, ordered);
+    if (qty <= 0) continue;
+
+    // Seule la part non encore marquée sortie au magasin d'origine doit être déduite du physical_stock source
+    // (si le magasinier source avait déjà cliqué « Livré », son physical_stock a déjà été débité).
+    const deductFromOriginPhys = Math.min(qty, undeliveredAtOrigin);
+
+    // 1. Lire le produit source et déduire son physical_stock uniquement si nécessaire
+    let srcProd = null;
+    if (matchingItem.product_id) {
+      const { data: sp } = await supabase
+        .from('products')
+        .select('*')
+        .eq('id', matchingItem.product_id)
+        .maybeSingle();
+      srcProd = sp;
+    }
+    if (srcProd && !srcProd.is_non_inventory && deductFromOriginPhys > 0) {
+      const curPhys = Number(srcProd.physical_stock ?? srcProd.stock ?? 0);
+      await supabase
+        .from('products')
+        .update({
+          physical_stock: Math.max(0, curPhys - deductFromOriginPhys),
+          updated_at: nowIso,
+        })
+        .eq('id', srcProd.id);
+    }
+
+    // 2. Trouver (ou créer) le produit correspondant dans la boutique de destination et augmenter uniquement son physical_stock
+    const itemName = matchingItem.name || srcProd?.name || 'Article';
+    const { data: destCandidates } = await supabase
+      .from('products')
+      .select('*')
+      .eq('store_id', destStoreId)
+      .ilike('name', itemName);
+
+    let destProd = (destCandidates || []).find(
+      (p) => String(p.name || '').trim().toLowerCase() === String(itemName).trim().toLowerCase()
+    ) || (destCandidates || [])[0] || null;
+
+    if (destProd) {
+      if (!destProd.is_non_inventory) {
+        const destPhys = Number(destProd.physical_stock ?? destProd.stock ?? 0);
+        await supabase
+          .from('products')
+          .update({
+            physical_stock: destPhys + qty,
+            updated_at: nowIso,
+          })
+          .eq('id', destProd.id);
+      }
+    } else {
+      const { data: createdProd, error: createErr } = await supabase
+        .from('products')
+        .insert({
+          company_id: companyId,
+          store_id: destStoreId,
+          name: itemName,
+          category: srcProd?.category || 'Divers',
+          price: Number(srcProd?.price ?? matchingItem.price ?? 0),
+          cost: Number(srcProd?.cost ?? 0),
+          stock: 0,
+          physical_stock: srcProd?.is_non_inventory ? 0 : qty,
+          min_stock: Number(srcProd?.min_stock ?? 5),
+          image_path: srcProd?.image_path || null,
+          is_non_inventory: Boolean(srcProd?.is_non_inventory),
+        })
+        .select('*')
+        .single();
+      if (!createErr && createdProd) destProd = createdProd;
+    }
+
+    const destProductId = destProd?.id || matchingItem.product_id;
+
+    // 3. Mettre à jour sale_items (déplacement complet de la ligne ou scission si partiel)
+    const metaCols = {
+      origin_store_id: fromStoreId,
+      repatriated_at: nowIso,
+      repatriated_by: performedBy || '',
+      repatriated_qty: qty,
+    };
+
+    if (qty >= ordered) {
+      const { error: upFullErr } = await supabase
+        .from('sale_items')
+        .update({
+          store_id: destStoreId,
+          product_id: destProductId,
+          is_delivered: false,
+          quantity_delivered: 0,
+          ...metaCols,
+        })
+        .eq('id', matchingItem.id);
+
+      // Repli si la migration 0026 n'a pas encore été exécutée sur Supabase
+      if (upFullErr) {
+        await supabase
+          .from('sale_items')
+          .update({
+            store_id: destStoreId,
+            product_id: destProductId,
+            is_delivered: false,
+            quantity_delivered: 0,
+          })
+          .eq('id', matchingItem.id);
+      }
+    } else {
+      const newSrcQty = Math.max(1, ordered - qty);
+      const convertedFromDelivered = Math.max(0, qty - undeliveredAtOrigin);
+      const newSrcDelivered = Math.max(0, alreadyDelivered - convertedFromDelivered);
+      const srcNowDone = newSrcDelivered >= newSrcQty && newSrcQty > 0;
+      await supabase
+        .from('sale_items')
+        .update({
+          quantity: newSrcQty,
+          quantity_delivered: newSrcDelivered,
+          is_delivered: srcNowDone,
+        })
+        .eq('id', matchingItem.id);
+
+      const baseNewLine = {
+        sale_id: saleId,
+        product_id: destProductId,
+        store_id: destStoreId,
+        name: itemName,
+        price: Number(matchingItem.price || 0),
+        quantity: qty,
+        is_delivered: false,
+        quantity_delivered: 0,
+      };
+      const { error: insErr } = await supabase
+        .from('sale_items')
+        .insert({ ...baseNewLine, ...metaCols });
+      if (insErr) {
+        await supabase.from('sale_items').insert(baseNewLine);
+      }
+    }
+
+    // 4. Regrouper par magasin source pour enregistrer un bon de mouvement interne RAP-...
+    const fKey = String(fromStoreId);
+    if (!byFromStore.has(fKey)) byFromStore.set(fKey, []);
+    byFromStore.get(fKey).push({
+      product_id: srcProd?.id || matchingItem.product_id || null,
+      name: itemName,
+      quantity: qty,
+      unit_cost: Number(srcProd?.cost || 0),
+      unit_price: Number(matchingItem.price || srcProd?.price || 0),
+    });
+  }
+
+  // Enregistrer le(s) bon(s) de déplacement interne RAP-<FACTURE>-<CODE>
+  for (const [fromStoreId, trLines] of byFromStore.entries()) {
+    const shortCode = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const ref = `RAP-${invoiceNum}-${shortCode}`;
+    const { data: trRow } = await supabase
+      .from('transfers')
+      .insert({
+        company_id: companyId,
+        reference: ref,
+        from_store_id: fromStoreId,
+        to_store_id: destStoreId,
+        status: 'completed',
+        created_by: performedBy || 'Système',
+        received_by: performedBy || 'Système',
+        date: nowIso,
+        received_at: nowIso,
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (trRow?.id) {
+      const linesWithCost = trLines.map((l) => ({
+        transfer_id: trRow.id,
+        product_id: l.product_id,
+        name: l.name,
+        quantity: l.quantity,
+        unit_cost: l.unit_cost,
+        unit_price: l.unit_price,
+      }));
+      const { error: tiErr } = await supabase.from('transfer_items').insert(linesWithCost);
+      if (tiErr) {
+        await supabase.from('transfer_items').insert(
+          trLines.map((l) => ({
+            transfer_id: trRow.id,
+            product_id: l.product_id,
+            name: l.name,
+            quantity: l.quantity,
+          }))
+        );
+      }
+    }
+  }
+
+  // 5. Recalculer le statut de livraison global de la facture (remet en attente / partiel si un article marqué livré au départ a été converti en déplacement interne)
+  const { data: refreshedItems } = await supabase
+    .from('sale_items')
+    .select('is_delivered, quantity_delivered, quantity')
+    .eq('sale_id', saleId);
+
+  if (refreshedItems && refreshedItems.length > 0) {
+    const allDel = refreshedItems.every((i) => i.is_delivered || (Number(i.quantity_delivered) || 0) >= Number(i.quantity || 0));
+    const anyDel = refreshedItems.some((i) => i.is_delivered || (Number(i.quantity_delivered) || 0) > 0);
+    const nextDeliveryStatus = allDel ? 'delivered' : anyDel ? 'partially_delivered' : 'pending';
+    await supabase
+      .from('sales')
+      .update({ delivery_status: nextDeliveryStatus, updated_at: nowIso })
+      .eq('id', saleId);
+  }
+
+  return { saleId, destStoreId, repatriatedAt: nowIso };
+};
+
+/**
+ * Affecte une ligne de précommande (en attente de réapprovisionnement) au magasin
+ * qui vient de recevoir la marchandise :
+ *  1. Déduit la quantité du Stock Théorique (`stock`) du produit dans ce magasin (réservation client),
+ *     sans toucher au Stock Physique (`physical_stock`) qui descendra à la remise réelle au client.
+ *  2. Rattache `sale_items.store_id` et `sale_items.product_id` à ce magasin (`is_preorder = false`).
+ */
+export const assignPreorderToStore = async (saleId, itemId, { storeId, productId } = {}) => {
+  if (!supabase) throw new Error('Supabase non initialisé');
+  if (!saleId || !itemId || !storeId || !productId) {
+    throw new Error('Paramètres manquants pour affecter la précommande au stock.');
+  }
+
+  const [{ data: line, error: lineErr }, { data: prod, error: prodErr }] = await Promise.all([
+    supabase.from('sale_items').select('*').eq('id', itemId).maybeSingle(),
+    supabase.from('products').select('id, name, stock, physical_stock, is_non_inventory').eq('id', productId).maybeSingle(),
+  ]);
+  if (lineErr || !line) throw new Error('Ligne de précommande introuvable.');
+  if (prodErr || !prod) throw new Error('Article cible introuvable dans ce magasin.');
+
+  const ordered = Number(line.quantity || 0);
+  const delivered = line.is_delivered ? ordered : Number(line.quantity_delivered || 0);
+  const remaining = Math.max(0, ordered - delivered);
+  if (remaining <= 0) throw new Error('Cette ligne est déjà entièrement livrée.');
+
+  const availStock = Number(prod.stock || 0);
+  if (!prod.is_non_inventory && availStock < remaining) {
+    throw new Error(
+      `Stock théorique insuffisant dans ce magasin (${availStock} disponible pour ${remaining} commandé(s)).`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // 1. Réserver sur le Stock Théorique du magasin (laisser physical_stock intact)
+  if (!prod.is_non_inventory) {
+    const { error: upProdErr } = await supabase
+      .from('products')
+      .update({
+        stock: Math.max(0, availStock - remaining),
+        updated_at: nowIso,
+      })
+      .eq('id', prod.id);
+    if (upProdErr) throw new Error(`Erreur réservation stock : ${upProdErr.message}`);
+  }
+
+  // 2. Rattacher la ligne de facture au magasin et au produit
+  const { error: upLineErr } = await supabase
+    .from('sale_items')
+    .update({
+      store_id: storeId,
+      product_id: prod.id,
+      is_preorder: false,
+    })
+    .eq('id', itemId);
+
+  if (upLineErr) {
+    const { error: fallbackErr } = await supabase
+      .from('sale_items')
+      .update({
+        store_id: storeId,
+        product_id: prod.id,
+      })
+      .eq('id', itemId);
+    if (fallbackErr) throw new Error(`Erreur mise à jour ligne : ${fallbackErr.message}`);
+  }
+
+  return { saleId, itemId, storeId, productId: prod.id, reservedQty: remaining };
 };
 
 /**
@@ -2100,8 +2585,8 @@ export const processReturn = async (originalSale, itemsToReturn = [], options = 
       .from('sales')
       .update({ delivery_status: nextDelStatus, updated_at: new Date().toISOString() })
       .eq('id', originalSale.id)
-      .then(() => {})
-      .catch(() => {});
+      .then(() => { })
+      .catch(() => { });
   }
 
   // 3. Résoudre ou créer la fiche client pour créditer l'avoir (ou tracer le remboursement)
@@ -2308,6 +2793,98 @@ export const createLegacyUndeliveredSale = async ({
 
   const { error: itemsErr } = await supabase.from('sale_items').insert(saleItemsPayload);
   if (itemsErr) throw new Error(itemsErr.message);
+
+  return camelize(savedSale);
+};
+
+/**
+ * Mise en service sur une entreprise déjà en activité :
+ * Enregistre une ancienne créance client (facture antérieure impayée ou partiellement payée
+ * dont la marchandise a déjà été livrée avant la mise en service de l'application) :
+ *  1. Ne modifie NI le stock théorique NI le stock physique (`delivery_status = 'delivered'`).
+ *  2. Utilise `payment_method = 'Reprise Antérieure'` afin de ne pas gonfler le CA ni la caisse du jour.
+ *  3. Rend la créance immédiatement visible dans Créances, Suivi des factures et encaissable via « Payer ».
+ */
+export const createLegacyReceivableSale = async ({
+  invoiceNumber,
+  invoiceDate,
+  customerId = null,
+  customerName,
+  customerPhone = '',
+  storeId,
+  description = '',
+  totalAmount,
+  amountPaid = 0,
+  createdBy = 'REPRISE CRÉANCE',
+}) => {
+  if (!supabase) throw new Error('Supabase non initialisé');
+  const invNum = String(invoiceNumber || '').trim();
+  if (!invNum) throw new Error("Veuillez indiquer le numéro ou la référence de l'ancienne facture.");
+  if (!String(customerName || '').trim()) throw new Error('Veuillez indiquer le nom du client.');
+  if (!storeId) throw new Error('Veuillez choisir le magasin concerné.');
+
+  const total = Math.round(Math.max(0, Number(totalAmount || 0)) * 100) / 100;
+  const paid = Math.min(total, Math.round(Math.max(0, Number(amountPaid || 0)) * 100) / 100);
+  const due = Math.round((total - paid) * 100) / 100;
+  if (due <= 0) {
+    throw new Error('Le reste à recouvrer (créance) doit être strictement supérieur à 0 FCFA.');
+  }
+
+  const companyId = await currentCompanyId();
+
+  let dupQuery = supabase
+    .from('sales')
+    .select('id')
+    .eq('invoice_number', invNum)
+    .neq('status', 'cancelled');
+  if (companyId) dupQuery = dupQuery.eq('company_id', companyId);
+  const { data: existingDup } = await dupQuery.maybeSingle();
+  if (existingDup?.id) {
+    throw new Error(`Une facture active portant le numéro "${invNum}" existe déjà.`);
+  }
+
+  const paymentStatus = paid > 0 ? 'partial' : 'unpaid';
+  const effectiveDateIso = invoiceDate ? new Date(invoiceDate).toISOString() : new Date().toISOString();
+
+  const { data: savedSale, error: saleErr } = await supabase
+    .from('sales')
+    .insert({
+      company_id: companyId,
+      store_id: storeId,
+      customer_id: customerId || null,
+      invoice_number: invNum,
+      date: effectiveDateIso,
+      total,
+      items_total: total,
+      payment_method: 'Reprise Antérieure',
+      cashier: String(createdBy || 'REPRISE CRÉANCE').trim(),
+      customer_name: String(customerName).trim(),
+      customer_phone: String(customerPhone || '').trim(),
+      amount_paid: paid,
+      amount_due: due,
+      payment_status: paymentStatus,
+      delivery_status: 'delivered',
+      delivery_unlocked: true,
+      status: 'completed',
+      type: 'sale',
+    })
+    .select()
+    .single();
+
+  if (saleErr) throw new Error(saleErr.message);
+
+  const label = String(description || '').trim() || `Ancienne créance (reprise #${invNum})`;
+  const { error: itemErr } = await supabase.from('sale_items').insert({
+    sale_id: savedSale.id,
+    product_id: null,
+    store_id: storeId,
+    name: label,
+    price: total,
+    quantity: 1,
+    is_delivered: true,
+    quantity_delivered: 1,
+  });
+  if (itemErr) throw new Error(itemErr.message);
 
   return camelize(savedSale);
 };

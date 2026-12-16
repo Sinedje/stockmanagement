@@ -234,6 +234,10 @@ body {
   @apply border-b border-black/5! text-[0.8rem]! py-2.5! px-4!;
 }
 
+.ant-table-tbody > tr > td.ant-table-column-sort {
+  background-color: transparent !important;
+}
+
 .dark .ant-table-tbody > tr > td {
   @apply border-white/5!;
 }

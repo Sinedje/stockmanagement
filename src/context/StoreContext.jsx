@@ -1,9 +1,10 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef } from 'react';
 import AuthContext from './AuthContext';
 import { fetchProducts, fetchCategories, importProducts as apiImportProducts, syncProductImagesAcrossStores as apiSyncProductImages } from '../services/productService';
 import { fetchSales } from '../services/saleService';
 import { fetchUsers } from '../services/userService';
 import { fetchStores, fetchTransfers, fetchStockEntries, cancelStockEntry as apiCancelStockEntry } from '../services/storeService';
+import { assertCancellable } from '../utils/cancellationPolicy';
 import { fetchCustomers, fetchCustomerTransactions, cancelCustomerDeposit as apiCancelCustomerDeposit } from '../services/customerService';
 import { isDepositCancelled, isExchangeCreditDeposit, getSaleDepositUsed, computeCustomerDepositLedger, getNextSequentialRefundNumber, getSaleReturnedQuantitiesMap, getItemDeliveryMetrics } from '../utils/businessRules';
 import { fetchBreakages } from '../services/breakageService';
@@ -223,10 +224,97 @@ export const StoreProvider = ({ children }) => {
    * arrivent par WebSocket, déjà filtrés par la RLS.
    */
   const [liveStatus, setLiveStatus] = useState('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const syncInFlightRef = useRef(false);
+
+  // Synchronisation silencieuse de toutes les données métier (anti-chevauchement)
+  const syncAllData = useCallback(async ({ silent = true } = {}) => {
+    if (!currentUser || syncInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    syncInFlightRef.current = true;
+    if (!silent) setIsSyncing(true);
+    try {
+      const live = await hasSupabaseSession();
+      if (!live) return;
+      const results = await Promise.allSettled([
+        fetchStores(),
+        fetchProducts(),
+        fetchSales(),
+        fetchTransfers(),
+        fetchStockEntries(),
+        fetchCustomers(),
+        fetchCustomerTransactions(),
+        fetchExpenses(),
+        fetchVersements(),
+        fetchCashReports(),
+        fetchBreakages(),
+        fetchRepackagings(),
+      ]);
+      const ok = (i) => (results[i].status === 'fulfilled' && results[i].value ? results[i].value : null);
+
+      if (ok(0)) setStores(norm(ok(0)));
+      if (ok(1)) {
+        const prods = norm(ok(1));
+        setAllProducts(prods);
+        putCache('products', ok(1)).catch(() => {});
+      }
+      if (ok(2)) setAllSales(norm(ok(2)));
+      if (ok(3)) setTransfers(norm(ok(3)));
+      if (ok(4)) setStockEntries(norm(ok(4)));
+      if (ok(5)) setCustomers(norm(ok(5)));
+      if (ok(6)) setCustomerTransactions(norm(ok(6)));
+      if (ok(7)) setExpenses(norm(ok(7)));
+      if (ok(8)) setVersements(norm(ok(8)));
+      if (ok(9)) setCashReports(norm(ok(9)));
+      if (ok(10)) setBreakages(norm(ok(10)));
+      if (ok(11)) setRepackagings(norm(ok(11)));
+
+      if (results.some((r) => r.status === 'fulfilled' && r.value)) {
+        setUsingCachedData(false);
+        setLastSyncedAt(new Date());
+      }
+    } catch (err) {
+      console.warn('Synchronisation automatique :', err?.message);
+    } finally {
+      syncInFlightRef.current = false;
+      if (!silent) setIsSyncing(false);
+    }
+  }, [currentUser]);
+
+  // Synchro automatique toutes les 15 s (onglet visible) + au retour d'onglet / retour internet
+  React.useEffect(() => {
+    if (!currentUser) return undefined;
+    setLastSyncedAt(new Date());
+
+    const INTERVAL_MS = 15000;
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      syncAllData({ silent: true });
+    }, INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllData({ silent: true });
+      }
+    };
+    const onOnline = () => {
+      syncAllData({ silent: true });
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [currentUser, syncAllData]);
 
   React.useEffect(() => {
     if (!currentUser) return undefined;
-    let stop = () => {};
+    let stop = () => { };
     let cancelled = false;
 
     // Une ressource composée est rechargée entière : reconstruire une vente à
@@ -332,7 +420,7 @@ export const StoreProvider = ({ children }) => {
     if (currentUser && cashReports.length > 0 && isCashFundInitialized && cashInitializationDate) {
       const sortedReports = [...cashReports].sort((a, b) => new Date(b.date) - new Date(a.date));
       const myLastReport = sortedReports.find(r => r.cashier === (currentUser?.name || 'Inconnu') && String(r.storeId) === String(activeStoreId));
-      
+
       if (myLastReport) {
         const initTime = new Date(cashInitializationDate).getTime();
         const lastReportTime = new Date(myLastReport.date).getTime();
@@ -571,7 +659,7 @@ export const StoreProvider = ({ children }) => {
   // Réplication en masse des articles d'un magasin source vers tous les autres magasins (stock à 0, sans écraser l'existant)
   const replicateStoreProducts = useCallback((sourceStoreIdentifier) => {
     // Identifier peut être un nom ("Mokolo") ou un ID
-    const sourceStore = (stores || []).find(s => 
+    const sourceStore = (stores || []).find(s =>
       String(s.id) === String(sourceStoreIdentifier) ||
       (s.name && s.name.toLowerCase().trim() === String(sourceStoreIdentifier).toLowerCase().trim()) ||
       (s.name && s.name.toLowerCase().includes(String(sourceStoreIdentifier).toLowerCase().trim()))
@@ -655,11 +743,11 @@ export const StoreProvider = ({ children }) => {
       return updated;
     });
 
-    return { 
-      success: true, 
-      count: addedCount, 
+    return {
+      success: true,
+      count: addedCount,
       sourceName: sourceStore.name,
-      targetCount: otherStores.length 
+      targetCount: otherStores.length
     };
   }, [stores, isSameStore]);
 
@@ -730,14 +818,11 @@ export const StoreProvider = ({ children }) => {
       // Match by either MongoDB string id or legacy numeric id
       const entry = items.find(item => String(item.productId) === String(p._id) || String(item.productId) === String(p.id));
       if (entry) {
-        const minSell = Number(entry.minSellingPrice ?? 0);
+        // Les prix du catalogue (achat/vente) sont volontairement préservés lors d'une entrée de marchandise
         return {
           ...p,
           stock: p.stock + Number(entry.quantity || 0),
           physicalStock: (p.physicalStock ?? p.stock) + Number(entry.quantity || 0),
-          cost: Number(entry.cost) > 0 ? Number(entry.cost) : p.cost,
-          price: minSell > 0 ? minSell : p.price,
-          minPrice: minSell > 0 ? minSell : (p.minPrice ?? p.price),
         };
       }
       return p;
@@ -771,21 +856,7 @@ export const StoreProvider = ({ children }) => {
       totalCost: entry.totalCost && Number(entry.totalCost) > 0 ? Number(entry.totalCost) : computedTotalCost,
     };
     setStockEntries(prev => [normalized, ...prev.filter(e => e.id !== normalized.id)]);
-
-    // Mettre à jour immédiatement le prix minimum / catalogue et le coût des produits en mémoire
-    if (items.length > 0) {
-      setAllProducts(prev => prev.map(p => {
-        const matched = items.find(i => String(i.productId || i.product_id) === String(p.id) || String(i.productId || i.product_id) === String(p._id));
-        if (!matched) return p;
-        const minSell = Number(matched.minSellingPrice ?? matched.min_selling_price ?? 0);
-        const costVal = Number(matched.cost || 0);
-        return {
-          ...p,
-          ...(costVal > 0 ? { cost: costVal } : {}),
-          ...(minSell > 0 ? { price: minSell, minPrice: minSell } : {}),
-        };
-      }));
-    }
+    // Ne pas écraser les prix d'achat/vente du catalogue lors d'une entrée (ex. achat promotionnel fournisseur)
   }, []);
 
   const cancelStockEntry = useCallback(async (entryId, options = {}) => {
@@ -794,6 +865,7 @@ export const StoreProvider = ({ children }) => {
     if (!entryToCancel || entryToCancel.status === 'cancelled') {
       return;
     }
+    assertCancellable(entryToCancel); // Sécurité : interdit après 24 h
 
     const cancellingUser = options.cancelledBy || currentUser?.name || 'Inconnu';
     const nowIso = new Date().toISOString();
@@ -810,8 +882,8 @@ export const StoreProvider = ({ children }) => {
     // 4. Déduire immédiatement les quantités des articles du stock théorique et physique localement
     const items = entryToCancel.items || [];
     setAllProducts(pPrev => pPrev.map(p => {
-      const item = items.find(i => 
-        String(i.productId || i.product_id) === String(p.id) || 
+      const item = items.find(i =>
+        String(i.productId || i.product_id) === String(p.id) ||
         String(i.productId || i.product_id) === String(p._id) ||
         ((i.name || '').toLowerCase().trim() === (p.name || '').toLowerCase().trim() && String(p.storeId) === String(entryToCancel.storeId))
       );
@@ -1315,6 +1387,7 @@ export const StoreProvider = ({ children }) => {
       return;
     }
 
+    assertCancellable(targetTxn); // Sécurité : interdit après 24 h
     const customer = customerDepositLedger.enrichedCustomers.find(c => String(c.id) === String(targetTxn.customerId) || String(c._id) === String(targetTxn.customerId));
     const depositAmount = Math.abs(Number(targetTxn.amount) || 0);
     if (customer && (Number(customer.balance) || 0) < depositAmount) {
@@ -1436,7 +1509,7 @@ export const StoreProvider = ({ children }) => {
     const currentUserId = currentUser?.id || currentUser?._id;
     const cashierIdx = cashierList.findIndex(u => String(u.id || u._id) === String(currentUserId));
     const cashierCode = cashierIdx >= 0 ? String.fromCharCode(65 + cashierIdx) : 'X';
-    
+
     // Compute max counter for THIS cashier by scanning allSales
     let maxCounter = 0;
     const regex = new RegExp(`^${cashierCode}-?(\\d+)\\s*$`, 'i');
@@ -1476,7 +1549,12 @@ export const StoreProvider = ({ children }) => {
     const sale = {
       id: allSales.length + 1,
       date: new Date().toISOString(),
-      items: customItems.map(item => ({ ...item, isDelivered: item.isDelivered ?? false, quantityDelivered: item.quantityDelivered ?? 0 })),
+      items: customItems.map(item => ({
+        ...item,
+        ...(item.isPreorder ? { productId: null, storeId: null, storeName: '', isPreorder: true } : {}),
+        isDelivered: item.isDelivered ?? false,
+        quantityDelivered: item.quantityDelivered ?? 0,
+      })),
       itemsTotal,
       discount,
       total: finalTotal,
@@ -1518,16 +1596,16 @@ export const StoreProvider = ({ children }) => {
       setCustomers(prev => prev.map(c =>
         String(c.id) === String(customerInfo.id)
           ? {
-              ...c,
-              balance: Math.max(0, (Number(c.balance) || 0) - usedAmount),
-              totalSpent: (Number(c.totalSpent) || 0) + finalTotal,
-            }
+            ...c,
+            balance: Math.max(0, (Number(c.balance) || 0) - usedAmount),
+            totalSpent: (Number(c.totalSpent) || 0) + finalTotal,
+          }
           : c
       ));
     }
 
     setAllProducts(prev => prev.map(p => {
-      const item = customItems.find(i => i.productId === p.id);
+      const item = customItems.find(i => !i.isPreorder && i.productId === p.id);
       if (item && !p.isNonInventory) {
         return { ...p, stock: Math.max(0, p.stock - item.quantity) };
       }
@@ -1559,7 +1637,7 @@ export const StoreProvider = ({ children }) => {
   const _currentUserId = currentUser?.id || currentUser?._id;
   const _cashierIdx = _cashierList.findIndex(u => String(u.id || u._id) === String(_currentUserId));
   const currentCashierCode = _cashierIdx >= 0 ? String.fromCharCode(65 + _cashierIdx) : 'X';
-  
+
   // Compute max counter for THIS cashier by scanning allSales
   let _maxCounter = 0;
   const _regex = new RegExp(`^${currentCashierCode}-?(\\d+)\\s*$`, 'i');
@@ -1602,7 +1680,7 @@ export const StoreProvider = ({ children }) => {
   // Function to validate delivery for a SPECIFIC STORE
   const deliverSale = useCallback((saleId, storeId) => {
     let stockDeductions = {};
-    
+
     setAllSales(prev => {
       return prev.map(sale => {
         if (String(sale.id) !== String(saleId)) return sale;
@@ -1648,7 +1726,7 @@ export const StoreProvider = ({ children }) => {
   // Function to deliver a PARTIAL quantity per article
   const deliverPartial = useCallback((saleId, storeId, deliveries) => {
     let stockUpdates = {};
-    
+
     setAllSales(prev => prev.map(sale => {
       if (String(sale.id) !== String(saleId)) return sale;
 
@@ -1691,10 +1769,183 @@ export const StoreProvider = ({ children }) => {
     }
   }, []);
 
+  // Déplacement interne (rapatriement) vers la boutique de facturation sans marquer l'article comme livré
+  const repatriateSaleItems = useCallback((saleId, { destStoreId, performedBy = '', items = [] } = {}) => {
+    if (!saleId || !destStoreId || !Array.isArray(items) || items.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const moves = []; // [{ fromProductId, fromStoreId, name, price, qty }]
+
+    setAllSales((prev) =>
+      prev.map((sale) => {
+        if (String(sale.id) !== String(saleId)) return sale;
+        const nextItems = [];
+
+        (sale.items || []).forEach((item) => {
+          const req = items.find(
+            (r) =>
+              (r.itemId && item.id && String(r.itemId) === String(item.id)) ||
+              (!r.itemId &&
+                String(r.productId) === String(item.productId || item.id) &&
+                (!r.fromStoreId || String(item.storeId) === String(r.fromStoreId)))
+          );
+          const fromStoreId = item.storeId || sale.storeId;
+          if (!req || !fromStoreId || String(fromStoreId) === String(destStoreId)) {
+            nextItems.push(item);
+            return;
+          }
+
+          const ordered = Number(item.quantity || 0);
+          const alreadyDelivered = item.isDelivered ? ordered : Number(item.quantityDelivered || 0);
+          const undeliveredAtOrigin = Math.max(0, ordered - alreadyDelivered);
+          const qty = Math.min(Number(req.qtyNow) || 0, ordered);
+          if (qty <= 0) {
+            nextItems.push(item);
+            return;
+          }
+
+          const deductFromOriginPhys = Math.min(qty, undeliveredAtOrigin);
+
+          const destProdMatch = allProducts.find(
+            (p) =>
+              String(p.storeId) === String(destStoreId) &&
+              String(p.name || '').trim().toLowerCase() === String(item.name || '').trim().toLowerCase()
+          );
+
+          moves.push({
+            fromProductId: item.productId || item.id,
+            fromStoreId,
+            destProductId: destProdMatch?.id || null,
+            name: item.name,
+            price: item.price,
+            qty,
+            deductFromOriginPhys,
+          });
+
+          if (qty >= ordered) {
+            nextItems.push({
+              ...item,
+              storeId: destStoreId,
+              productId: destProdMatch?.id || item.productId,
+              isDelivered: false,
+              quantityDelivered: 0,
+              originStoreId: item.originStoreId || fromStoreId,
+              repatriatedAt: nowIso,
+              repatriatedBy: performedBy,
+              repatriatedQty: qty,
+            });
+          } else {
+            const newSrcQty = Math.max(1, ordered - qty);
+            const convertedFromDelivered = Math.max(0, qty - undeliveredAtOrigin);
+            const newSrcDelivered = Math.max(0, alreadyDelivered - convertedFromDelivered);
+            nextItems.push({
+              ...item,
+              quantity: newSrcQty,
+              quantityDelivered: newSrcDelivered,
+              isDelivered: newSrcDelivered >= newSrcQty && newSrcQty > 0,
+            });
+            nextItems.push({
+              ...item,
+              id: `${item.id || item.productId}-rap-${Date.now()}`,
+              storeId: destStoreId,
+              productId: destProdMatch?.id || item.productId,
+              quantity: qty,
+              quantityDelivered: 0,
+              isDelivered: false,
+              originStoreId: item.originStoreId || fromStoreId,
+              repatriatedAt: nowIso,
+              repatriatedBy: performedBy,
+              repatriatedQty: qty,
+            });
+          }
+        });
+
+        const allDel = nextItems.length > 0 && nextItems.every((i) => i.isDelivered || (i.quantityDelivered ?? 0) >= i.quantity);
+        const anyDel = nextItems.some((i) => i.isDelivered || (i.quantityDelivered ?? 0) > 0);
+        const nextStatus = allDel ? 'delivered' : anyDel ? 'partially_delivered' : 'pending';
+
+        return { ...sale, items: nextItems, deliveryStatus: nextStatus };
+      })
+    );
+
+    if (moves.length > 0) {
+      setAllProducts((pPrev) => {
+        let updated = pPrev.map((p) => {
+          if (p.isNonInventory) return p;
+          let deltaPhys = 0;
+          moves.forEach((m) => {
+            if (String(p.id) === String(m.fromProductId)) deltaPhys -= m.deductFromOriginPhys;
+            if (m.destProductId && String(p.id) === String(m.destProductId)) deltaPhys += m.qty;
+          });
+          if (deltaPhys === 0) return p;
+          const curPhys = Number(p.physicalStock ?? p.stock ?? 0);
+          return { ...p, physicalStock: Math.max(0, curPhys + deltaPhys) };
+        });
+
+        moves.forEach((m) => {
+          if (!m.destProductId) {
+            const src = pPrev.find((p) => String(p.id) === String(m.fromProductId));
+            updated = [
+              ...updated,
+              {
+                ...(src || {}),
+                id: `local-dest-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                storeId: destStoreId,
+                name: m.name,
+                price: Number(m.price ?? src?.price ?? 0),
+                cost: Number(src?.cost ?? 0),
+                stock: 0,
+                physicalStock: src?.isNonInventory ? 0 : m.qty,
+              },
+            ];
+          }
+        });
+        return updated;
+      });
+    }
+  }, [allProducts]);
+
+  // Affecter une précommande au magasin qui a reçu le stock (réserve uniquement le stock théorique)
+  const assignPreorderToStore = useCallback((saleId, itemId, { storeId, productId } = {}) => {
+    if (!saleId || !itemId || !storeId || !productId) return;
+    let reservedQty = 0;
+
+    setAllSales((prev) =>
+      prev.map((sale) => {
+        if (String(sale.id) !== String(saleId)) return sale;
+        return {
+          ...sale,
+          items: (sale.items || []).map((it) => {
+            if (String(it.id) !== String(itemId)) return it;
+            const ordered = Number(it.quantity || 0);
+            const delivered = it.isDelivered ? ordered : Number(it.quantityDelivered || 0);
+            reservedQty = Math.max(0, ordered - delivered);
+            return {
+              ...it,
+              storeId,
+              productId,
+              isPreorder: false,
+            };
+          }),
+        };
+      })
+    );
+
+    if (reservedQty > 0) {
+      setAllProducts((prev) =>
+        prev.map((p) => {
+          if (String(p.id) === String(productId) && !p.isNonInventory) {
+            return { ...p, stock: Math.max(0, Number(p.stock || 0) - reservedQty) };
+          }
+          return p;
+        })
+      );
+    }
+  }, []);
+
   // Function to cancel a sale and restore stocks
   const cancelSale = useCallback((saleId) => {
     let saleToCancel = null;
-    
+
     setAllSales(prev => {
       const sale = prev.find(s => s.id === saleId);
       if (!sale || sale.status === 'cancelled') return prev;
@@ -1735,10 +1986,10 @@ export const StoreProvider = ({ children }) => {
           setCustomers(prev => prev.map(c =>
             String(c.id) === String(saleToCancel.customerId)
               ? {
-                  ...c,
-                  balance: (Number(c.balance) || 0) + depositUsed,
-                  totalSpent: Math.max(0, (Number(c.totalSpent) || 0) - Number(saleToCancel.total || 0)),
-                }
+                ...c,
+                balance: (Number(c.balance) || 0) + depositUsed,
+                totalSpent: Math.max(0, (Number(c.totalSpent) || 0) - Number(saleToCancel.total || 0)),
+              }
               : c
           ));
         }
@@ -2058,7 +2309,7 @@ export const StoreProvider = ({ children }) => {
     completeInvoiceSale, expenses, addExpense, removeExpense,
     initialCashFund, isCashFundInitialized, initializeCashFund, cashInitializationDate,
     versements, addVersement, removeVersement, currentCashBalance,
-    allSales, deliverSale, deliverPartial, cancelSale, processReturn, recordInvoicePayment, unlockDelivery,
+    allSales, deliverSale, deliverPartial, repatriateSaleItems, assignPreorderToStore, cancelSale, processReturn, recordInvoicePayment, unlockDelivery,
     lastClosingBalance, closeCashSession, cashReports,
     transfers, createTransfer, receiveTransfer, refreshTransfers,
     stockEntries, addStockEntry, cancelStockEntry,
@@ -2073,6 +2324,9 @@ export const StoreProvider = ({ children }) => {
     companySettings, updateCompanySettings,
     liveStatus,
     usingCachedData,
+    lastSyncedAt,
+    isSyncing,
+    syncAllData,
     // Theme Settings
     theme, toggleTheme
   };
