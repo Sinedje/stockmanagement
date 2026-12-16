@@ -48,7 +48,7 @@ const StockEntryPanel = () => {
     () => [...new Set((categories || []).filter(Boolean))].sort(compareCategoriesByTileOrder),
     [categories]
   );
-  
+
   // States for History
   const [historySearchTerm, setHistorySearchTerm] = useState('');
   const [selectedPastEntry, setSelectedPastEntry] = useState(null);
@@ -87,8 +87,8 @@ const StockEntryPanel = () => {
 
   const filteredProducts = useMemo(() => {
     if (!searchTerm || isSaved) return [];
-    return availableProducts.filter(p => 
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+    return availableProducts.filter(p =>
+      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (p.designation && p.designation.toLowerCase().includes(searchTerm.toLowerCase()))
     ).slice(0, 5);
   }, [availableProducts, searchTerm, isSaved]);
@@ -171,10 +171,10 @@ const StockEntryPanel = () => {
       message.warning('Ce produit est déjà dans la liste');
       return;
     }
-    setEntryItems([...entryItems, { 
-      productId: product.id, 
-      name: product.name, 
-      quantity: 1, 
+    setEntryItems([...entryItems, {
+      productId: product.id,
+      name: product.name,
+      quantity: 1,
       cost: Number(product.cost || 0),
       minSellingPrice: Number(product.minPrice ?? product.price ?? 0),
     }]);
@@ -191,7 +191,7 @@ const StockEntryPanel = () => {
 
   const handleQuickAdd = () => {
     let finalCategory = quickForm.category;
-    
+
     if (isAddingNewCategory && newCategory.trim()) {
       addCategory(newCategory.trim());
       finalCategory = newCategory.trim();
@@ -201,7 +201,7 @@ const StockEntryPanel = () => {
       message.error('Veuillez remplir tous les champs obligatoires.');
       return;
     }
-    
+
     // Create product in global state
     const newProd = {
       ...quickForm,
@@ -209,13 +209,13 @@ const StockEntryPanel = () => {
       price: Number(quickForm.price),
       cost: Number(quickForm.cost || 0),
       isNonInventory: !!quickForm.isNonInventory,
-      stock: quickForm.isNonInventory ? 0 : 0, 
+      stock: quickForm.isNonInventory ? 0 : 0,
       minStock: quickForm.isNonInventory ? 0 : 5,
       image: quickForm.image
     };
 
     addProduct(newProd);
-    
+
     setShowQuickAdd(false);
     setQuickForm({ name: '', designation: '', category: '', price: '', cost: '', image: '', isNonInventory: false });
     setNewCategory('');
@@ -228,7 +228,7 @@ const StockEntryPanel = () => {
   };
 
   const updateItem = (productId, field, value) => {
-    setEntryItems(entryItems.map(item => 
+    setEntryItems(entryItems.map(item =>
       item.productId === productId ? { ...item, [field]: value } : item
     ));
   };
@@ -444,17 +444,17 @@ const StockEntryPanel = () => {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <Button 
-                            icon={<EyeOutlined style={{ fontSize: 14 }} />} 
-                            onClick={() => setSelectedPastEntry(entry)} 
+                          <Button
+                            icon={<EyeOutlined style={{ fontSize: 14 }} />}
+                            onClick={() => setSelectedPastEntry(entry)}
                             className="bg-primary/10 text-primary border-none hover:bg-primary hover:text-white"
                             size="small"
                           >
                             Voir
                           </Button>
-                          <Button 
-                            icon={<PrinterOutlined style={{ fontSize: 14 }} />} 
-                            onClick={() => handlePrintPastEntry(entry)} 
+                          <Button
+                            icon={<PrinterOutlined style={{ fontSize: 14 }} />}
+                            onClick={() => handlePrintPastEntry(entry)}
                             className="bg-white/5 text-text-heading border-none hover:bg-white/10"
                             size="small"
                           />
@@ -502,305 +502,305 @@ const StockEntryPanel = () => {
         </div>
       ) : (
         <div className="space-y-6">
-      {/* Header Info */}
-      {(matchingPreorders.length > 0 || pendingPreorders.length > 0) && (
-        <div className="no-print rounded-xl bg-purple-500/10 border border-purple-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-purple-800 dark:text-purple-200 space-y-0.5">
-            {matchingPreorders.length > 0 ? (
-              <>
-                <div className="font-bold">
-                  ⏳ Alerte précommande : {matchingPreorders.length} ligne(s) client attendent un article de ce bon d'entrée !
-                </div>
-                <div className="text-[0.7rem] opacity-90">
-                  {matchingPreorders.slice(0, 3).map((m) => `${m.remaining}× ${m.item.name} (${m.sale.customerName || 'Client'} — #${m.sale.invoiceNumber})`).join(' • ')}
-                  {matchingPreorders.length > 3 ? ` … (+${matchingPreorders.length - 3})` : ''}
-                </div>
-              </>
-            ) : (
-              <div className="font-semibold">
-                ⏳ {pendingPreorders.length} précommande(s) client en attente de réapprovisionnement dans l'entreprise.
-              </div>
-            )}
-          </div>
-          <Button
-            size="small"
-            type="primary"
-            className="bg-purple-600 hover:bg-purple-700 border-none font-bold text-xs"
-            onClick={() => {
-              setPreorderHighlightNames(entryItems.map((it) => it.name));
-              setPreordersModalOpen(true);
-            }}
-          >
-            Affecter aux précommandes ({matchingPreorders.length > 0 ? matchingPreorders.length : pendingPreorders.length})
-          </Button>
-        </div>
-      )}
-
-      <PreordersModal
-        open={preordersModalOpen}
-        highlightNames={preorderHighlightNames}
-        onClose={() => setPreordersModalOpen(false)}
-      />
-
-      <div className="glass-panel rounded-xl p-4 sm:p-5 shadow-sm no-print">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="space-y-2">
-            <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.fournisseur_2')}</label>
-            <div className="relative">
-              <UserOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input 
-                className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
-                placeholder={t('s.nom_du_fournisseur_2')}
-                value={supplier}
-                onChange={e => setSupplier(e.target.value)}
-                disabled={isSaved}
-              />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.n_bon_de_livraison')}</label>
-            <div className="relative">
-              <FileTextOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input 
-                className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
-                placeholder={t('s.ex_bl_2024_x')}
-                value={noteNumber}
-                onChange={e => setNoteNumber(e.target.value)}
-                disabled={isSaved}
-              />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.magasin_de_reception')}</label>
-            <div className="relative">
-              <ShopOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input 
-                className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm opacity-50 cursor-not-allowed"
-                value={currentStore?.name || ''}
-                disabled
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Product Selection */}
-      <div className="glass-panel rounded-xl p-4 sm:p-5 shadow-sm no-print">
-        <div className="flex flex-col md:flex-row gap-4 md:gap-4 items-stretch md:items-end">
-          <div className="w-full md:flex-1 space-y-2 relative">
-            <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.rechercher_un_article_a_ajouter')}</label>
-            <div className="relative">
-              <SearchOutlined style={{ fontSize: 18 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input 
-                className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
-                placeholder={t('s.taper_le_nom_du_produit')}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-            </div>
-            
-            {filteredProducts.length > 0 && (
-              <div className="absolute z-50 left-0 right-0 top-full mt-2 bg-bg-card border border-white/10 rounded-2xl shadow-2xl overflow-hidden animate-fade-in">
-                {filteredProducts.map(p => (
-                  <button 
-                    key={p.id}
-                    onClick={() => addRow(p)}
-                    className="w-full px-6 py-4 flex items-center justify-between hover:bg-primary/10 transition-colors border-b border-white/5 last:border-0"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded bg-primary/10 flex items-center justify-center text-primary"><InboxOutlined style={{ fontSize: 14 }} /></div>
-                      <span className="font-bold text-text-heading">{p.name}</span>
+          {/* Header Info */}
+          {(matchingPreorders.length > 0 || pendingPreorders.length > 0) && (
+            <div className="no-print rounded-xl bg-purple-500/10 border border-purple-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-purple-800 dark:text-purple-200 space-y-0.5">
+                {matchingPreorders.length > 0 ? (
+                  <>
+                    <div className="font-bold">
+                      ⏳ Alerte précommande : {matchingPreorders.length} ligne(s) client attendent un article de ce bon d'entrée !
                     </div>
-                    <span className="text-[0.7rem] font-semibold text-primary uppercase">{formatPrice(p.cost)}</span>
-                  </button>
-                ))}
+                    <div className="text-[0.7rem] opacity-90">
+                      {matchingPreorders.slice(0, 3).map((m) => `${m.remaining}× ${m.item.name} (${m.sale.customerName || 'Client'} — #${m.sale.invoiceNumber})`).join(' • ')}
+                      {matchingPreorders.length > 3 ? ` … (+${matchingPreorders.length - 3})` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <div className="font-semibold">
+                    ⏳ {pendingPreorders.length} précommande(s) client en attente de réapprovisionnement dans l'entreprise.
+                  </div>
+                )}
               </div>
-            )}
-            
-            {searchTerm && filteredProducts.length === 0 && (
-              <div className="absolute z-50 left-0 right-0 top-full mt-2 bg-bg-card border border-white/10 rounded-2xl p-4 shadow-2xl text-center">
-                <p className="text-sm text-text-muted mb-3">Aucun produit ne correspond à "{searchTerm}"</p>
-                <Button type="primary" icon={<PlusCircleOutlined style={{ fontSize: 14 }} />} onClick={() => { setQuickForm({ ...quickForm, name: searchTerm }); setShowQuickAdd(true); }} className="bg-primary text-white border-none" >
-                  Créer "{searchTerm}"
-                </Button>
-              </div>
-            )}
-          </div>
-          
-          <div className="flex flex-wrap gap-3 w-full md:w-auto">
-            {!isSaved ? (
-              <>
-                <Button icon={<PlusOutlined style={{ fontSize: 18 }} />} onClick={() => setShowQuickAdd(true)} className="bg-white/5 border-white/10 text-text-heading hover:bg-white/10" >
-                  {t('s.nouveau_produit_2')}
-                </Button>
-                <Popconfirm 
-                  title={t('s.voulez_vous_vraiment_enregistrer_cette_entre')} 
-                  onConfirm={handleSave}
-                  disabled={entryItems.length === 0}
-                >
-                  <Button type="primary" icon={<SaveOutlined style={{ fontSize: 18 }} />} className="bg-green-600 border-none" disabled={entryItems.length === 0} >
-                    {t('s.valider_l_entree')}
-                  </Button>
-                </Popconfirm>
-              </>
-            ) : (
-              <Button icon={<PlusCircleOutlined style={{ fontSize: 18 }} />} onClick={resetForm} className="bg-primary text-white border-none" >
-                {t('s.nouveau_bon_de_reception')}
+              <Button
+                size="small"
+                type="primary"
+                className="bg-purple-600 hover:bg-purple-700 border-none font-bold text-xs"
+                onClick={() => {
+                  setPreorderHighlightNames(entryItems.map((it) => it.name));
+                  setPreordersModalOpen(true);
+                }}
+              >
+                Affecter aux précommandes ({matchingPreorders.length > 0 ? matchingPreorders.length : pendingPreorders.length})
               </Button>
-            )}
-            
-            <Button icon={<PrinterOutlined style={{ fontSize: 18 }} />} onClick={handlePrint} disabled={entryItems.length === 0} className={isSaved ? 'bg-blue-600 border-none text-white' : ''} >
-              {t('s.imprimer_bon')}
-            </Button>
+            </div>
+          )}
+
+          <PreordersModal
+            open={preordersModalOpen}
+            highlightNames={preorderHighlightNames}
+            onClose={() => setPreordersModalOpen(false)}
+          />
+
+          <div className="glass-panel rounded-xl p-4 sm:p-5 shadow-sm no-print">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-2">
+                <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.fournisseur_2')}</label>
+                <div className="relative">
+                  <UserOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
+                  <input
+                    className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
+                    placeholder={t('s.nom_du_fournisseur_2')}
+                    value={supplier}
+                    onChange={e => setSupplier(e.target.value)}
+                    disabled={isSaved}
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.n_bon_de_livraison')}</label>
+                <div className="relative">
+                  <FileTextOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
+                  <input
+                    className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
+                    placeholder={t('s.ex_bl_2024_x')}
+                    value={noteNumber}
+                    onChange={e => setNoteNumber(e.target.value)}
+                    disabled={isSaved}
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.magasin_de_reception')}</label>
+                <div className="relative">
+                  <ShopOutlined style={{ fontSize: 16 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
+                  <input
+                    className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm opacity-50 cursor-not-allowed"
+                    value={currentStore?.name || ''}
+                    disabled
+                  />
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {isSaved && (
-          <div className="mt-4 p-4 bg-green-500/10 border border-green-500/20 rounded-xl flex items-center gap-3 animate-bounce-subtle">
-            <CheckCircleOutlined style={{ fontSize: 20 }} className="text-green-500" />
-            <span className="text-green-500 font-bold text-sm uppercase tracking-widest">{t('s.entree_enregistree_avec_succes_pret_pour_l_i')}</span>
-          </div>
-        )}
+          {/* Product Selection */}
+          <div className="glass-panel rounded-xl p-4 sm:p-5 shadow-sm no-print">
+            <div className="flex flex-col md:flex-row gap-4 md:gap-4 items-stretch md:items-end">
+              <div className="w-full md:flex-1 space-y-2 relative">
+                <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest px-1">{t('s.rechercher_un_article_a_ajouter')}</label>
+                <div className="relative">
+                  <SearchOutlined style={{ fontSize: 18 }} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
+                  <input
+                    className="w-full bg-black/5 dark:bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm focus:outline-none focus:border-primary/50"
+                    placeholder={t('s.taper_le_nom_du_produit')}
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                  />
+                </div>
 
-        {/* Entry Table */}
-        <div className="mt-8 overflow-x-auto custom-scrollbar rounded-2xl border border-white/5">
-          <table className="w-full min-w-[750px] text-left">
-            <thead className="bg-black/5 dark:bg-white/5">
-              <tr>
-                <th className="px-6 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted">{t('s.article')}</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-28 text-center">{t('s.quantite')}</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-36">{t('s.prix_d_achat_unitaire')}</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-36">Total Achat</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-blue-500 w-44">Prix Minimum de Vente</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-green-500 w-36">Bénéfice</th>
-                <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-14"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {entryItems.map(item => {
-                const qty = Number(item.quantity || 0);
-                const cost = Number(item.cost || 0);
-                const minSelling = Number(item.minSellingPrice ?? 0);
-                const totalCostLine = Math.round(qty * cost * 100) / 100;
-                const totalSellLine = Math.round(qty * minSelling * 100) / 100;
-                const lineProfit = Math.round((totalSellLine - totalCostLine) * 100) / 100;
-                const lineMarginPct = cost > 0 ? Math.round(((minSelling - cost) / cost) * 1000) / 10 : 0;
-
-                return (
-                  <tr key={item.productId} className="hover:bg-white/[0.02]">
-                    <td className="px-6 py-4 font-bold text-text-heading">{item.name}</td>
-                    <td className="px-4 py-4 text-center">
-                      <input 
-                        type="number"
-                        min="1"
-                        className="w-20 bg-black/20 border border-white/10 rounded-lg px-3 py-1.5 text-sm font-bold text-primary text-center focus:outline-none focus:border-primary/50 disabled:opacity-50"
-                        value={item.quantity}
-                        onChange={e => updateItem(item.productId, 'quantity', parseInt(e.target.value) || 0)}
-                        disabled={isSaved}
-                      />
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="flex items-center gap-1.5">
-                        <input 
-                          type="number"
-                          step="any"
-                          min="0"
-                          className="w-28 bg-black/20 border border-white/10 rounded-lg px-2.5 py-1.5 text-sm font-bold text-text-heading focus:outline-none focus:border-primary/50 disabled:opacity-50"
-                          value={item.cost}
-                          onChange={e => updateItem(item.productId, 'cost', e.target.value === '' ? '' : parseFloat(e.target.value))}
-                          disabled={isSaved}
-                        />
-                        <span className="text-[0.6rem] opacity-30 font-bold uppercase">{t('s.fcfa')}</span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 font-bold text-text-heading">
-                      {formatPrice(totalCostLine)}
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          placeholder="Prix min..."
-                          className="w-32 bg-blue-500/10 border border-blue-500/30 rounded-lg px-2.5 py-1.5 text-sm font-bold text-blue-600 dark:text-blue-400 focus:outline-none focus:border-blue-500 disabled:opacity-50"
-                          value={item.minSellingPrice ?? ''}
-                          onChange={e => updateItem(item.productId, 'minSellingPrice', e.target.value === '' ? '' : parseFloat(e.target.value))}
-                          disabled={isSaved}
-                        />
-                        <span className="text-[0.6rem] text-blue-500/70 font-bold uppercase">{t('s.fcfa')}</span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className={`font-black ${lineProfit >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                        {lineProfit >= 0 ? '+' : ''}{formatPrice(lineProfit)}
-                      </div>
-                      {cost > 0 && minSelling > 0 && (
-                        <div className={`text-[0.62rem] font-bold ${lineMarginPct >= 0 ? 'text-green-500/80' : 'text-red-500/80'}`}>
-                          ({lineMarginPct >= 0 ? '+' : ''}{lineMarginPct}%)
+                {filteredProducts.length > 0 && (
+                  <div className="absolute z-50 left-0 right-0 top-full mt-2 bg-bg-card border border-white/10 rounded-2xl shadow-2xl overflow-hidden animate-fade-in">
+                    {filteredProducts.map(p => (
+                      <button
+                        key={p.id}
+                        onClick={() => addRow(p)}
+                        className="w-full px-6 py-4 flex items-center justify-between hover:bg-primary/10 transition-colors border-b border-white/5 last:border-0"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded bg-primary/10 flex items-center justify-center text-primary"><InboxOutlined style={{ fontSize: 14 }} /></div>
+                          <span className="font-bold text-text-heading">{p.name}</span>
                         </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      {!isSaved && (
-                        <button 
-                          onClick={() => removeRow(item.productId)}
-                          className="p-2 text-red-500/50 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all"
-                        >
-                          <DeleteOutlined style={{ fontSize: 16 }} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {entryItems.length === 0 && (
-                <tr>
-                  <td colSpan="7" className="px-6 py-12 text-center opacity-30 italic text-sm">
-                    {t('s.aucun_article_ajoute_recherchez_un_produit_c')}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-            {entryItems.length > 0 && (
-              <tfoot className="divide-y divide-white/5 border-t border-white/10">
-                <tr className="bg-primary/5">
-                  <td colSpan="3" className="px-6 py-3 text-right font-semibold text-text-muted uppercase tracking-widest text-[0.7rem]">
-                    Total Prix d'Achat (Entrée) :
-                  </td>
-                  <td colSpan="4" className="px-4 py-3 text-lg font-bold text-text-heading">
-                    {formatPrice(currentSummary.totalCost)}
-                  </td>
-                </tr>
-                <tr className="bg-blue-500/5">
-                  <td colSpan="3" className="px-6 py-3 text-right font-semibold text-blue-400 uppercase tracking-widest text-[0.7rem]">
-                    Total Prix Minimum de Vente :
-                  </td>
-                  <td colSpan="4" className="px-4 py-3 text-lg font-bold text-blue-500">
-                    {formatPrice(currentSummary.totalMinSelling)}
-                  </td>
-                </tr>
-                <tr className="bg-green-500/10">
-                  <td colSpan="3" className="px-6 py-4 text-right font-black text-green-500 uppercase tracking-widest text-[0.75rem]">
-                    Bénéfice Estimé sur ce bon (Vente Min. − Achat) :
-                  </td>
-                  <td colSpan="4" className="px-4 py-4 text-xl font-black text-green-500">
-                    {currentSummary.totalProfit >= 0 ? '+' : ''}{formatPrice(currentSummary.totalProfit)}
-                    {currentSummary.totalCost > 0 && (
-                      <span className="text-xs ml-2 font-bold opacity-80">
-                        ({currentSummary.marginPercent >= 0 ? '+' : ''}{currentSummary.marginPercent}%)
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </div>
+                        <span className="text-[0.7rem] font-semibold text-primary uppercase">{formatPrice(p.cost)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-      {/* END Reception Mode Content */}
-      </div>
+                {searchTerm && filteredProducts.length === 0 && (
+                  <div className="absolute z-50 left-0 right-0 top-full mt-2 bg-bg-card border border-white/10 rounded-2xl p-4 shadow-2xl text-center">
+                    <p className="text-sm text-text-muted mb-3">Aucun produit ne correspond à "{searchTerm}"</p>
+                    <Button type="primary" icon={<PlusCircleOutlined style={{ fontSize: 14 }} />} onClick={() => { setQuickForm({ ...quickForm, name: searchTerm }); setShowQuickAdd(true); }} className="bg-primary text-white border-none" >
+                      Créer "{searchTerm}"
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-3 w-full md:w-auto">
+                {!isSaved ? (
+                  <>
+                    <Button icon={<PlusOutlined style={{ fontSize: 18 }} />} onClick={() => setShowQuickAdd(true)} className="bg-white/5 border-white/10 text-text-heading hover:bg-white/10" >
+                      {t('s.nouveau_produit_2')}
+                    </Button>
+                    <Popconfirm
+                      title={t('s.voulez_vous_vraiment_enregistrer_cette_entre')}
+                      onConfirm={handleSave}
+                      disabled={entryItems.length === 0}
+                    >
+                      <Button type="primary" icon={<SaveOutlined style={{ fontSize: 18 }} />} className="bg-green-600 border-none" disabled={entryItems.length === 0} >
+                        {t('s.valider_l_entree')}
+                      </Button>
+                    </Popconfirm>
+                  </>
+                ) : (
+                  <Button icon={<PlusCircleOutlined style={{ fontSize: 18 }} />} onClick={resetForm} className="bg-primary text-white border-none" >
+                    {t('s.nouveau_bon_de_reception')}
+                  </Button>
+                )}
+
+                <Button icon={<PrinterOutlined style={{ fontSize: 18 }} />} onClick={handlePrint} disabled={entryItems.length === 0} className={isSaved ? 'bg-blue-600 border-none text-white' : ''} >
+                  {t('s.imprimer_bon')}
+                </Button>
+              </div>
+            </div>
+
+            {isSaved && (
+              <div className="mt-4 p-4 bg-green-500/10 border border-green-500/20 rounded-xl flex items-center gap-3 animate-bounce-subtle">
+                <CheckCircleOutlined style={{ fontSize: 20 }} className="text-green-500" />
+                <span className="text-green-500 font-bold text-sm uppercase tracking-widest">{t('s.entree_enregistree_avec_succes_pret_pour_l_i')}</span>
+              </div>
+            )}
+
+            {/* Entry Table */}
+            <div className="mt-8 overflow-x-auto custom-scrollbar rounded-2xl border border-white/5">
+              <table className="w-full min-w-[750px] text-left">
+                <thead className="bg-black/5 dark:bg-white/5">
+                  <tr>
+                    <th className="px-6 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted">{t('s.article')}</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-28 text-center">{t('s.quantite')}</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-36">{t('s.prix_d_achat_unitaire')}</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-36">Total Achat</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-blue-500 w-44">Prix Minimum de Vente</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-green-500 w-36">Bénéfice</th>
+                    <th className="px-4 py-4 text-[0.65rem] font-semibold uppercase tracking-widest text-text-muted w-14"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {entryItems.map(item => {
+                    const qty = Number(item.quantity || 0);
+                    const cost = Number(item.cost || 0);
+                    const minSelling = Number(item.minSellingPrice ?? 0);
+                    const totalCostLine = Math.round(qty * cost * 100) / 100;
+                    const totalSellLine = Math.round(qty * minSelling * 100) / 100;
+                    const lineProfit = Math.round((totalSellLine - totalCostLine) * 100) / 100;
+                    const lineMarginPct = cost > 0 ? Math.round(((minSelling - cost) / cost) * 1000) / 10 : 0;
+
+                    return (
+                      <tr key={item.productId} className="hover:bg-white/[0.02]">
+                        <td className="px-6 py-4 font-bold text-text-heading">{item.name}</td>
+                        <td className="px-4 py-4 text-center">
+                          <input
+                            type="number"
+                            min="1"
+                            className="w-20 bg-black/20 border border-white/10 rounded-lg px-3 py-1.5 text-sm font-bold text-primary text-center focus:outline-none focus:border-primary/50 disabled:opacity-50"
+                            value={item.quantity}
+                            onChange={e => updateItem(item.productId, 'quantity', parseInt(e.target.value) || 0)}
+                            disabled={isSaved}
+                          />
+                        </td>
+                        <td className="px-4 py-4">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              className="w-28 bg-black/20 border border-white/10 rounded-lg px-2.5 py-1.5 text-sm font-bold text-text-heading focus:outline-none focus:border-primary/50 disabled:opacity-50"
+                              value={item.cost}
+                              onChange={e => updateItem(item.productId, 'cost', e.target.value === '' ? '' : parseFloat(e.target.value))}
+                              disabled={isSaved}
+                            />
+                            <span className="text-[0.6rem] opacity-30 font-bold uppercase">{t('s.fcfa')}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 font-bold text-text-heading">
+                          {formatPrice(totalCostLine)}
+                        </td>
+                        <td className="px-4 py-4">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              placeholder="Prix min..."
+                              className="w-32 bg-blue-500/10 border border-blue-500/30 rounded-lg px-2.5 py-1.5 text-sm font-bold text-blue-600 dark:text-blue-400 focus:outline-none focus:border-blue-500 disabled:opacity-50"
+                              value={item.minSellingPrice ?? ''}
+                              onChange={e => updateItem(item.productId, 'minSellingPrice', e.target.value === '' ? '' : parseFloat(e.target.value))}
+                              disabled={isSaved}
+                            />
+                            <span className="text-[0.6rem] text-blue-500/70 font-bold uppercase">{t('s.fcfa')}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-4">
+                          <div className={`font-black ${lineProfit >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                            {lineProfit >= 0 ? '+' : ''}{formatPrice(lineProfit)}
+                          </div>
+                          {cost > 0 && minSelling > 0 && (
+                            <div className={`text-[0.62rem] font-bold ${lineMarginPct >= 0 ? 'text-green-500/80' : 'text-red-500/80'}`}>
+                              ({lineMarginPct >= 0 ? '+' : ''}{lineMarginPct}%)
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-4 text-right">
+                          {!isSaved && (
+                            <button
+                              onClick={() => removeRow(item.productId)}
+                              className="p-2 text-red-500/50 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all"
+                            >
+                              <DeleteOutlined style={{ fontSize: 16 }} />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {entryItems.length === 0 && (
+                    <tr>
+                      <td colSpan="7" className="px-6 py-12 text-center opacity-30 italic text-sm">
+                        {t('s.aucun_article_ajoute_recherchez_un_produit_c')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {entryItems.length > 0 && (
+                  <tfoot className="divide-y divide-white/5 border-t border-white/10">
+                    <tr className="bg-primary/5">
+                      <td colSpan="3" className="px-6 py-3 text-right font-semibold text-text-muted uppercase tracking-widest text-[0.7rem]">
+                        Total Prix d'Achat (Entrée) :
+                      </td>
+                      <td colSpan="4" className="px-4 py-3 text-lg font-bold text-text-heading">
+                        {formatPrice(currentSummary.totalCost)}
+                      </td>
+                    </tr>
+                    <tr className="bg-blue-500/5">
+                      <td colSpan="3" className="px-6 py-3 text-right font-semibold text-blue-400 uppercase tracking-widest text-[0.7rem]">
+                        Total Prix Minimum de Vente :
+                      </td>
+                      <td colSpan="4" className="px-4 py-3 text-lg font-bold text-blue-500">
+                        {formatPrice(currentSummary.totalMinSelling)}
+                      </td>
+                    </tr>
+                    <tr className="bg-green-500/10">
+                      <td colSpan="3" className="px-6 py-4 text-right font-black text-green-500 uppercase tracking-widest text-[0.75rem]">
+                        Bénéfice Estimé sur ce bon (Vente Min. − Achat) :
+                      </td>
+                      <td colSpan="4" className="px-4 py-4 text-xl font-black text-green-500">
+                        {currentSummary.totalProfit >= 0 ? '+' : ''}{formatPrice(currentSummary.totalProfit)}
+                        {currentSummary.totalCost > 0 && (
+                          <span className="text-xs ml-2 font-bold opacity-80">
+                            ({currentSummary.marginPercent >= 0 ? '+' : ''}{currentSummary.marginPercent}%)
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+
+          {/* END Reception Mode Content */}
+        </div>
       )}
 
       {showQuickAdd && (
@@ -850,7 +850,7 @@ const StockEntryPanel = () => {
                   placeholder={t('s.ex_surgeles_electronique')}
                   autoFocus
                 />
-                <button 
+                <button
                   className="text-primary text-[0.7rem] font-bold uppercase tracking-wider hover:underline"
                   onClick={() => setIsAddingNewCategory(false)}
                 >
@@ -916,7 +916,7 @@ const StockEntryPanel = () => {
                       }
                     }}
                   />
-                  <label 
+                  <label
                     htmlFor="quick-product-image"
                     className="inline-flex items-center gap-2 px-3 py-1.5 bg-primary text-white text-[0.6rem] font-semibold rounded-lg cursor-pointer hover:bg-primary/90 transition-all uppercase tracking-tighter"
                   >
@@ -924,7 +924,7 @@ const StockEntryPanel = () => {
                   </label>
                 </div>
                 {quickForm.image && (
-                  <button 
+                  <button
                     onClick={() => setQuickForm({ ...quickForm, image: '' })}
                     className="p-2 text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
                   >
@@ -1146,7 +1146,7 @@ const StockEntryPanel = () => {
             {companySettings?.ncc && <span style={{ marginRight: '20px' }}>NIU : <strong>{companySettings.ncc}</strong></span>}
             {companySettings?.rccm && <span>RCCM : <strong>{companySettings.rccm}</strong></span>}
           </div>
-          
+
           <div style={{ backgroundColor: '#f5f5f5', border: '1px solid #ddd', borderRadius: '6px', padding: '7px 16px', display: 'inline-block', marginTop: '4px' }}>
             <h2 style={{ margin: 0, fontSize: '15pt', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1.5px' }}>
               {t('s.bon_d_entree_de_marchandise')}
