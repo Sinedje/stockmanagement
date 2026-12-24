@@ -514,14 +514,14 @@ const PhysicalInventory = () => {
           <head>
             <title>Inventaire_${escapeHtml(cleanStore)}_${dateSlug}</title>
             <style>
-              @page { size: A4 portrait; margin: 7mm 8mm; }
+              @page { size: A4 portrait; margin: 0; }
               * { box-sizing: border-box; }
               body {
                 font-family: Arial, Helvetica, sans-serif;
                 color: #000;
                 background: #fff;
                 margin: 0;
-                padding: 0;
+                padding: 7mm 8mm;
                 font-size: 8.4pt;
                 line-height: 1.2;
                 -webkit-print-color-adjust: exact;

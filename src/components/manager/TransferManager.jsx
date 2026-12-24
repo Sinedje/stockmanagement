@@ -214,7 +214,8 @@ const TransferManager = ({ scopedToUserStore = false }) => {
         <head>
           <title>${isReceptionVoucher ? 'Bon de Réception' : 'Bon de Transfert'} ${escapeHtml(transfer.reference)}</title>
           <style>
-            body { font-family: system-ui, sans-serif; padding: 36px; color: #000; }
+            @page { margin: 0; }
+            body { font-family: system-ui, sans-serif; padding: 12mm; color: #000; margin: 0; }
             .meta { display: flex; justify-content: space-between; margin-bottom: 24px; margin-top: 16px; gap: 16px; }
             .meta-box { border: 1px solid #cbd5e1; padding: 14px; border-radius: 8px; width: 48%; font-size: 13px; line-height: 1.6; }
             table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }

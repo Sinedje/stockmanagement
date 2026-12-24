@@ -89,9 +89,9 @@ const InvoicePaymentModal = ({ sale, onClose }) => {
           <Select
             className="w-full" size="large" value={method} onChange={setMethod}
             options={[
-              { value: 'Espèces', label: t('s.especes') },
-              { value: 'Carte', label: t('s.carte') },
-              { value: 'Mobile Money', label: 'Mobile Money' },
+              { value: 'Espèces', label: 'Paiement Espèces' },
+              { value: 'Banque', label: 'Banque' },
+              { value: 'Paiement Électronique', label: 'Paiement Électronique' },
             ]}
           />
         </div>

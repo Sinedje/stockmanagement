@@ -7,7 +7,7 @@ import InvoicePrintTemplate from './InvoicePrintTemplate';
 import PrintSettingsModal from './PrintSettingsModal';
 import { printInvoice } from '../../utils/printInvoice';
 import useInvoicePrintSettings from '../../hooks/useInvoicePrintSettings';
-import { CheckCircleOutlined, CreditCardOutlined, FileTextOutlined, MoneyCollectOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
+import { BankOutlined, CheckCircleOutlined, FileTextOutlined, MobileOutlined, MoneyCollectOutlined, PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
 const PaymentModal = ({ onClose }) => {
@@ -88,20 +88,27 @@ const PaymentModal = ({ onClose }) => {
 
       <div className="space-y-4">
         <p className="text-[0.9rem] font-bold text-text-heading uppercase tracking-wide text-center">{t('s.mode_de_paiement')}</p>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-3 gap-3">
           <button
-            className="flex flex-col items-center justify-center gap-3 p-6 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl hover:bg-primary/10 hover:border-primary/20 hover:text-primary text-text-secondary transition-all duration-300 group"
+            className="flex flex-col items-center justify-center gap-2.5 p-4 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl hover:bg-primary/10 hover:border-primary/20 hover:text-primary text-text-secondary transition-all duration-300 group"
             onClick={() => handlePay('Espèces')}
           >
-            <MoneyCollectOutlined style={{ fontSize: 32 }} className="group-hover:scale-110 transition-transform" />
-            <span className="font-bold uppercase tracking-widest text-[0.8rem]">{t('s.especes')}</span>
+            <MoneyCollectOutlined style={{ fontSize: 28 }} className="group-hover:scale-110 transition-transform" />
+            <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Paiement Espèces</span>
           </button>
           <button
-            className="flex flex-col items-center justify-center gap-3 p-6 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl hover:bg-primary/10 hover:border-primary/20 hover:text-primary text-text-secondary transition-all duration-300 group"
-            onClick={() => handlePay('Carte')}
+            className="flex flex-col items-center justify-center gap-2.5 p-4 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl hover:bg-primary/10 hover:border-primary/20 hover:text-primary text-text-secondary transition-all duration-300 group"
+            onClick={() => handlePay('Banque')}
           >
-            <CreditCardOutlined style={{ fontSize: 32 }} className="group-hover:scale-110 transition-transform" />
-            <span className="font-bold uppercase tracking-widest text-[0.8rem]">{t('s.carte')}</span>
+            <BankOutlined style={{ fontSize: 28 }} className="group-hover:scale-110 transition-transform" />
+            <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Banque</span>
+          </button>
+          <button
+            className="flex flex-col items-center justify-center gap-2.5 p-4 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-2xl hover:bg-primary/10 hover:border-primary/20 hover:text-primary text-text-secondary transition-all duration-300 group"
+            onClick={() => handlePay('Paiement Électronique')}
+          >
+            <MobileOutlined style={{ fontSize: 28 }} className="group-hover:scale-110 transition-transform" />
+            <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Paiement Électronique</span>
           </button>
         </div>
       </div>

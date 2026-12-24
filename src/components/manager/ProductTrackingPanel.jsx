@@ -528,8 +528,8 @@ const ProductTrackingPanel = () => {
           <meta charset="utf-8" />
           <title>Suivi Article - ${escapeHtml(selectedGroup.name)}</title>
           <style>
-            @page { size: A4 portrait; margin: 10mm; }
-            body { font-family: Arial, sans-serif; color: #0f172a; font-size: 9pt; margin: 0; }
+            @page { size: A4 portrait; margin: 0; }
+            body { font-family: Arial, sans-serif; color: #0f172a; font-size: 9pt; margin: 0; padding: 10mm; }
             h3 { font-size: 10pt; text-transform: uppercase; margin: 14px 0 6px; color: #1e293b; }
             table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
             th, td { border: 1px solid #cbd5e1; padding: 5px 7px; font-size: 8.3pt; }

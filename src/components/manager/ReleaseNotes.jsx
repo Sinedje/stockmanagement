@@ -608,7 +608,7 @@ const ReleaseNotes = ({ storeIdFilter, cashierFilter, cashierOnly }) => {
 
         <style dangerouslySetInnerHTML={{ __html: `
           @media print {
-            @page { margin: 10mm; size: auto; }
+            @page { margin: 0; size: auto; }
             body * { visibility: hidden !important; }
             #release-notes-print-area, #release-notes-print-area * {
               visibility: visible !important;
@@ -633,7 +633,7 @@ const ReleaseNotes = ({ storeIdFilter, cashierFilter, cashierOnly }) => {
               background-color: white !important;
               border: none !important;
               box-shadow: none !important;
-              padding: 0 !important;
+              padding: 8mm !important;
               margin: 0 !important;
             }
             th { border-bottom: 2px solid #333 !important; padding: 10px 8px !important; background: #f0f0f0 !important; -webkit-print-color-adjust: exact; }

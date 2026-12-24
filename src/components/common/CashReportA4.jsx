@@ -46,11 +46,11 @@ export const printCashReportElement = (elementId, docTitle = 'Bilan de Caisse A4
     <style>
       @page {
         size: A4 portrait;
-        margin: 7mm 9mm;
+        margin: 0;
       }
       html, body {
         margin: 0;
-        padding: 0;
+        padding: 7mm 9mm;
         background: #ffffff;
         color: #0f172a;
         font-family: Arial, Helvetica, sans-serif;

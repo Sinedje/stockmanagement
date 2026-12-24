@@ -940,8 +940,8 @@ const ManagerDeliveries = () => {
             .no-print { display: none !important; }
             .print-only { display: block !important; }
             body { background: white !important; color: black !important; margin: 0; padding: 0; }
-            @page { margin: 1.5cm; }
-            #print-area { color: black !important; background: white !important; }
+            @page { margin: 0; }
+            #print-area { color: black !important; background: white !important; padding: 10mm !important; }
           }
         `}
       </style>

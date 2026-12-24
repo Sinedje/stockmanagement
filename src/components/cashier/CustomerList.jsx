@@ -92,10 +92,9 @@ const AccountActionModal = ({ customer, action, onClose, onConfirm, loading }) =
               value={method}
               onChange={setMethod}
               options={[
-                { value: 'Espèces', label: t('s.especes') },
-                { value: 'Virement', label: 'Virement Bancaire' },
-                { value: 'Chèque', label: t('s.cheque') },
-                { value: 'Mobile Money', label: 'Mobile Money' },
+                { value: 'Espèces', label: 'Paiement Espèces' },
+                { value: 'Banque', label: 'Banque' },
+                { value: 'Paiement Électronique', label: 'Paiement Électronique' },
               ]}
             />
           </div>
@@ -185,11 +184,11 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
       <head>
         <title>${escapeHtml(txn.reference || 'Reçu')}</title>
         <style>
-          @page { margin: 5mm; size: A5 landscape; }
+          @page { margin: 0; size: A5 landscape; }
           body { 
             font-family: Arial, sans-serif; 
             margin: 0; 
-            padding: 16px;
+            padding: 6mm;
             background: white;
             color: black;
             font-size: 11px;
@@ -310,7 +309,6 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
                 <div style="border-top: 1px dashed #ddd; padding-top: 4px; color: #333;">
                   <strong>Solde avant:</strong> ${soldeAvant.toLocaleString('fr-FR')} FCFA &nbsp;&nbsp;|&nbsp;&nbsp; 
                   <strong>Nouveau solde:</strong> ${soldeApres.toLocaleString('fr-FR')} FCFA
-                  ${isDeposit ? `&nbsp;&nbsp;|&nbsp;&nbsp; <strong>Mode:</strong> ${escapeHtml(txn.method || 'Espèces')}` : ''}
                 </div>
               </td>
               <td style="text-align: right; font-weight: bold; font-size: 10px; border-left: 1px solid #000; width: 22%; padding-top: 8px;">
@@ -322,6 +320,24 @@ const buildDepositReceiptHtml = (customer, txn, companySettings, stores, soldeAv
             </tr>
           </tbody>
         </table>
+
+        ${(() => {
+          const norm = String(txn.method || 'Espèces').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          const isBank = norm.includes('banque') || norm.includes('virement') || norm.includes('cheque') || norm.includes('bank');
+          const isElec = norm.includes('electronique') || norm.includes('carte') || norm.includes('mobile') || norm.includes('orange') || norm.includes('mtn') || norm.includes('momo') || norm === 'om';
+          const isCash = !isBank && !isElec;
+          const box = (checked) => `<span style="display:inline-flex;align-items:center;justify-content:center;width:11px;height:11px;border:1.5px solid #000;margin-right:4px;font-size:10px;font-weight:900;line-height:1;vertical-align:middle;">${checked ? '✓' : ''}</span>`;
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid #000;padding:4px 6px;margin-top:4px;font-size:10px;color:#000;">
+              <strong style="text-transform:uppercase;">Mode de paiement :</strong>
+              <div style="display:flex;align-items:center;flex-wrap:wrap;gap:14px;font-weight:700;">
+                <span>${box(isCash)}Paiement Espèces</span>
+                <span>${box(isBank)}Banque</span>
+                <span>${box(isElec)}Paiement Électronique</span>
+              </div>
+            </div>
+          `;
+        })()}
 
         <table class="signatures-table">
           <tbody>
@@ -437,12 +453,12 @@ const InvoicePaymentModal = ({ sale, customerBalance = 0, onClose }) => {
           <Select
             className="w-full" size="large" value={method} onChange={setMethod}
             options={[
-              { value: 'Espèces', label: t('s.especes') },
+              { value: 'Espèces', label: 'Paiement Espèces' },
               ...(customerBalance > 0
                 ? [{ value: 'Compte Client', label: `Dépôt Client (${formatPrice(customerBalance)} disponible)` }]
                 : []),
-              { value: 'Carte', label: t('s.carte') },
-              { value: 'Mobile Money', label: 'Mobile Money' },
+              { value: 'Banque', label: 'Banque' },
+              { value: 'Paiement Électronique', label: 'Paiement Électronique' },
             ]}
           />
         </div>
@@ -575,7 +591,6 @@ const DepositRefundPreviewModal = ({ data, companySettings, stores, onClose }) =
               <div className="border-t border-dashed border-slate-300 pt-1 text-slate-700">
                 <strong>Solde avant:</strong> {baseAvant.toLocaleString('fr-FR')} FCFA &nbsp;|&nbsp;{' '}
                 <strong>Nouveau solde:</strong> {soldeApres.toLocaleString('fr-FR')} FCFA
-                {txn.method ? <> &nbsp;|&nbsp; <strong>Mode:</strong> {txn.method}</> : null}
               </div>
             </div>
             <div className="col-span-3 border-l border-black px-2 py-1.5 text-right font-bold">
@@ -585,6 +600,28 @@ const DepositRefundPreviewModal = ({ data, companySettings, stores, onClose }) =
               {amountVal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} FCFA
             </div>
           </div>
+
+          {(() => {
+            const norm = String(txn.method || 'Espèces').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const isBank = norm.includes('banque') || norm.includes('virement') || norm.includes('cheque') || norm.includes('bank');
+            const isElec = norm.includes('electronique') || norm.includes('carte') || norm.includes('mobile') || norm.includes('orange') || norm.includes('mtn') || norm.includes('momo') || norm === 'om';
+            const isCash = !isBank && !isElec;
+            const Box = ({ checked }) => (
+              <span className="inline-flex items-center justify-center w-3 h-3 border-[1.5px] border-black mr-1 text-[9px] font-black leading-none align-middle">
+                {checked ? '✓' : ''}
+              </span>
+            );
+            return (
+              <div className="flex items-center justify-between flex-wrap gap-2 border-t border-black mt-1.5 pt-1 px-1 text-[10px] text-black">
+                <strong className="uppercase">Mode de paiement :</strong>
+                <div className="flex items-center flex-wrap gap-3 font-bold">
+                  <span><Box checked={isCash} />Paiement Espèces</span>
+                  <span><Box checked={isBank} />Banque</span>
+                  <span><Box checked={isElec} />Paiement Électronique</span>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-12 border-t-[1.5px] border-black mt-2 pt-1.5 text-center">
             <div className="col-span-3 border-r border-black font-bold text-[10px] py-1">CLIENT</div>
@@ -816,8 +853,8 @@ const CustomerList = () => {
         <head>
           <title>État des Factures Dépôts à Solde Actif</title>
           <style>
-            @page { size: A4 portrait; margin: 12mm; }
-            body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 12px; font-size: 11px; }
+            @page { size: A4 portrait; margin: 0; }
+            body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 10mm; font-size: 11px; }
             .meta-bar { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px; margin: 12px 0; font-size: 11px; }
             .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
             .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #fff; }

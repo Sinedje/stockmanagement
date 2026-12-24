@@ -2,7 +2,7 @@ import { useT } from '../../i18n/I18nContext';
 import React, { useState, useMemo } from 'react';
 import { formatPrice } from '../../context/StoreContext';
 import Modal from '../common/Modal';
-import { CheckCircleOutlined, CreditCardOutlined, DeleteOutlined, FileTextOutlined, MoneyCollectOutlined, PhoneOutlined, PrinterOutlined, SearchOutlined, ShopOutlined, UserOutlined, WalletOutlined, WarningOutlined } from '@ant-design/icons';
+import { BankOutlined, CheckCircleOutlined, CreditCardOutlined, DeleteOutlined, FileTextOutlined, MobileOutlined, MoneyCollectOutlined, PhoneOutlined, PrinterOutlined, SearchOutlined, ShopOutlined, UserOutlined, WalletOutlined, WarningOutlined } from '@ant-design/icons';
 import { Button, Switch, Tag, message as antMessage } from 'antd';
 import ReceiptView from './ReceiptView';
 import PrintSettingsModal from './PrintSettingsModal';
@@ -59,29 +59,60 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
   const [isPartial, setIsPartial] = useState(false);
   const [initialPayment, setInitialPayment] = useState('');
   const [selectedMethod, setSelectedMethod] = useState('Espèces');
+  const [isMixed, setIsMixed] = useState(false);
+  const [splitAmounts, setSplitAmounts] = useState({
+    'Espèces': '',
+    'Banque': '',
+    'Paiement Électronique': '',
+  });
   const [immediateDelivery, setImmediateDelivery] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const canUseAccount = customerBalance > 0;
   const accountUsed = useAccount ? Math.min(customerBalance, total) : 0;
-  const remainingAfterAccount = total - accountUsed;
+  const remainingAfterAccount = Math.max(0, total - accountUsed);
 
-  const cashToPay = isPartial && initialPayment !== '' ? parseFloat(initialPayment) || 0 : remainingAfterAccount;
-  const debt = remainingAfterAccount - cashToPay;
+  const splitSum = Object.values(splitAmounts).reduce((s, v) => s + (parseFloat(v) || 0), 0);
+  const targetCashTotal = isPartial && initialPayment !== ''
+    ? Math.max(0, parseFloat(initialPayment) || 0)
+    : remainingAfterAccount;
+  const cashToPay = isMixed ? splitSum : targetCashTotal;
+  const debt = Math.max(0, remainingAfterAccount - cashToPay);
+  const splitRemainingToAllocate = Math.round((targetCashTotal - splitSum) * 100) / 100;
 
   const handlePayMethod = (method) => {
     if (isSubmitting) return;
+
+    if (isMixed && (!useAccount || remainingAfterAccount > 0)) {
+      const splits = Object.entries(splitAmounts)
+        .map(([m, v]) => ({ method: m, amount: Math.round((parseFloat(v) || 0) * 100) / 100 }))
+        .filter((x) => x.amount > 0);
+      if (splits.length === 0) {
+        antMessage.warning('Veuillez saisir au moins un montant dans les modes de paiement.');
+        return;
+      }
+      if (splitSum > remainingAfterAccount + 0.01) {
+        antMessage.error(`Le total réparti (${formatPrice(splitSum)}) dépasse le montant à encaisser (${formatPrice(remainingAfterAccount)}).`);
+        return;
+      }
+      setIsSubmitting(true);
+      const isCredit = debt > 0;
+      const grantDelivery = isCredit ? immediateDelivery : false;
+      onPay('Mixte', useAccount ? accountUsed : 0, splitSum, grantDelivery, splits);
+      return;
+    }
+
     setIsSubmitting(true);
     const paymentAmount = isPartial && initialPayment !== '' ? cashToPay : null;
     const isCredit = debt > 0;
     const grantDelivery = isCredit ? immediateDelivery : false;
-    
+
     if (useAccount && remainingAfterAccount <= 0) {
-      onPay(null, accountUsed, null, false);
+      onPay(null, accountUsed, null, false, null);
     } else if (useAccount) {
-      onPay(method || 'Espèces', accountUsed, paymentAmount, grantDelivery);
+      onPay(method || 'Espèces', accountUsed, paymentAmount, grantDelivery, null);
     } else {
-      onPay(method, 0, paymentAmount, grantDelivery);
+      onPay(method, 0, paymentAmount, grantDelivery, null);
     }
   };
 
@@ -107,18 +138,16 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
       {/* Customer Balance Option */}
       {canUseAccount && (
         <div
-          className={`mb-5 p-4 rounded-2xl border-2 cursor-pointer transition-all ${
-            useAccount
+          className={`mb-5 p-4 rounded-2xl border-2 cursor-pointer transition-all ${useAccount
               ? 'border-emerald-500 bg-emerald-500/10'
               : 'border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 hover:border-emerald-400/50'
-          }`}
+            }`}
           onClick={() => setUseAccount(v => !v)}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
-                useAccount ? 'bg-emerald-500 text-white' : 'bg-emerald-500/10 text-emerald-500'
-              }`}>
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${useAccount ? 'bg-emerald-500 text-white' : 'bg-emerald-500/10 text-emerald-500'
+                }`}>
                 <WalletOutlined style={{ fontSize: 18 }} />
               </div>
               <div>
@@ -128,9 +157,8 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
                 </div>
               </div>
             </div>
-            <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${
-              useAccount ? 'border-emerald-500 bg-emerald-500' : 'border-black/20 dark:border-white/20'
-            }`}>
+            <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${useAccount ? 'border-emerald-500 bg-emerald-500' : 'border-black/20 dark:border-white/20'
+              }`}>
               {useAccount && <div className="w-2.5 h-2.5 rounded-full bg-white" />}
             </div>
           </div>
@@ -159,7 +187,7 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
       {/* Payment Buttons */}
       {(!useAccount || remainingAfterAccount > 0) ? (
         <div className="space-y-3">
-          
+
           <div className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-2xl p-4">
             <label className="flex items-center gap-3 cursor-pointer" onClick={() => setIsPartial(!isPartial)}>
               <div className={`w-5 h-5 rounded-md flex items-center justify-center border-2 transition-colors ${isPartial ? 'bg-primary border-primary text-white' : 'border-black/20 dark:border-white/20'}`}>
@@ -167,7 +195,7 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
               </div>
               <span className="text-sm font-bold text-text-heading">{t('s.paiement_partiel_acompte')}</span>
             </label>
-            
+
             {isPartial && (
               <div className="mt-4 pt-4 border-t border-black/10 dark:border-white/10 animate-fade-in">
                 <label className="text-[0.7rem] font-bold text-text-muted uppercase tracking-widest block mb-2">{t('s.acompte_verse_aujourd_hui')}</label>
@@ -188,11 +216,11 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
                       </div>
                       <span className={`text-sm font-bold ${immediateDelivery ? 'text-green-500' : 'text-text-secondary'}`}>{t('s.autoriser_la_livraison_immediate_credit')}</span>
                     </label>
-                    
+
                     <div className={`p-3 rounded-xl border ${immediateDelivery ? 'bg-green-500/10 border-green-500/20 text-green-500' : 'bg-red-500/10 border-red-500/20 text-red-500'}`}>
                       <div className="font-bold text-sm">Reste à solder : {formatPrice(debt)}</div>
                       <div className="text-[0.75rem] leading-tight mt-1 opacity-80">
-                        {immediateDelivery 
+                        {immediateDelivery
                           ? "✓ Les marchandises seront libérées au magasinier."
                           : "⚠ Les marchandises seront retenues jusqu'au paiement complet."}
                       </div>
@@ -203,33 +231,106 @@ const PaymentModal = ({ total, invoiceNumber, onPay, onClose, customerBalance = 
             )}
           </div>
 
-          <p className="text-[0.9rem] font-bold text-text-heading uppercase tracking-wide text-center pt-2">
-            {useAccount && remainingAfterAccount > 0 ? `Reste à payer en...` : 'Mode de paiement'}
-          </p>
-          <div className="grid grid-cols-2 gap-4">
-            <button
-              className={`flex flex-col items-center justify-center gap-3 p-6 rounded-2xl transition-all duration-300 group border-2 ${
-                selectedMethod === 'Espèces'
-                  ? 'bg-primary/20 border-primary text-primary shadow-[0_0_15px_rgba(16,185,129,0.3)]'
-                  : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/5 text-text-secondary hover:bg-primary/10 hover:border-primary/20 hover:text-primary'
-              }`}
-              onClick={() => setSelectedMethod('Espèces')}
-            >
-              <MoneyCollectOutlined style={{ fontSize: 32 }} className={`transition-transform ${selectedMethod === 'Espèces' ? 'scale-110' : 'group-hover:scale-110'}`} />
-              <span className="font-bold uppercase tracking-widest text-[0.8rem]">{t('s.especes')}</span>
-            </button>
-            <button
-              className={`flex flex-col items-center justify-center gap-3 p-6 rounded-2xl transition-all duration-300 group border-2 ${
-                selectedMethod === 'Carte'
-                  ? 'bg-primary/20 border-primary text-primary shadow-[0_0_15px_rgba(16,185,129,0.3)]'
-                  : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/5 text-text-secondary hover:bg-primary/10 hover:border-primary/20 hover:text-primary'
-              }`}
-              onClick={() => setSelectedMethod('Carte')}
-            >
-              <CreditCardOutlined style={{ fontSize: 32 }} className={`transition-transform ${selectedMethod === 'Carte' ? 'scale-110' : 'group-hover:scale-110'}`} />
-              <span className="font-bold uppercase tracking-widest text-[0.8rem]">{t('s.carte')}</span>
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <p className="text-[0.85rem] font-bold text-text-heading uppercase tracking-wide m-0">
+              {useAccount && remainingAfterAccount > 0 ? 'Reste à payer en...' : 'Mode de paiement'}
+            </p>
+            <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-primary select-none">
+              <Switch
+                size="small"
+                checked={isMixed}
+                onChange={(checked) => {
+                  setIsMixed(checked);
+                  if (checked) {
+                    setSplitAmounts({ 'Espèces': '', 'Banque': '', 'Paiement Électronique': '' });
+                  }
+                }}
+              />
+              <span>Paiement mixte</span>
+            </label>
           </div>
+
+          {!isMixed ? (
+            <div className="grid grid-cols-3 gap-3">
+              <button
+                className={`flex flex-col items-center justify-center gap-2.5 p-4 rounded-2xl transition-all duration-300 group border-2 ${selectedMethod === 'Espèces'
+                    ? 'bg-primary/20 border-primary text-primary shadow-[0_0_15px_rgba(16,185,129,0.3)]'
+                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/5 text-text-secondary hover:bg-primary/10 hover:border-primary/20 hover:text-primary'
+                  }`}
+                onClick={() => setSelectedMethod('Espèces')}
+              >
+                <MoneyCollectOutlined style={{ fontSize: 28 }} className={`transition-transform ${selectedMethod === 'Espèces' ? 'scale-110' : 'group-hover:scale-110'}`} />
+                <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Paiement Espèces</span>
+              </button>
+              <button
+                className={`flex flex-col items-center justify-center gap-2.5 p-4 rounded-2xl transition-all duration-300 group border-2 ${selectedMethod === 'Banque'
+                    ? 'bg-primary/20 border-primary text-primary shadow-[0_0_15px_rgba(16,185,129,0.3)]'
+                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/5 text-text-secondary hover:bg-primary/10 hover:border-primary/20 hover:text-primary'
+                  }`}
+                onClick={() => setSelectedMethod('Banque')}
+              >
+                <BankOutlined style={{ fontSize: 28 }} className={`transition-transform ${selectedMethod === 'Banque' ? 'scale-110' : 'group-hover:scale-110'}`} />
+                <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Banque</span>
+              </button>
+              <button
+                className={`flex flex-col items-center justify-center gap-2.5 p-4 rounded-2xl transition-all duration-300 group border-2 ${selectedMethod === 'Paiement Électronique'
+                    ? 'bg-primary/20 border-primary text-primary shadow-[0_0_15px_rgba(16,185,129,0.3)]'
+                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/5 text-text-secondary hover:bg-primary/10 hover:border-primary/20 hover:text-primary'
+                  }`}
+                onClick={() => setSelectedMethod('Paiement Électronique')}
+              >
+                <MobileOutlined style={{ fontSize: 28 }} className={`transition-transform ${selectedMethod === 'Paiement Électronique' ? 'scale-110' : 'group-hover:scale-110'}`} />
+                <span className="font-bold uppercase tracking-wider text-[0.72rem] text-center">Paiement Électronique</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5 p-4 rounded-2xl bg-black/5 dark:bg-white/5 border border-primary/25">
+              {[
+                { key: 'Espèces', label: 'Paiement Espèces', Icon: MoneyCollectOutlined },
+                { key: 'Banque', label: 'Banque', Icon: BankOutlined },
+                { key: 'Paiement Électronique', label: 'Paiement Électronique', Icon: MobileOutlined },
+              ].map(({ key, label, Icon }) => (
+                <div key={key} className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 w-44 shrink-0 text-xs font-bold text-text-heading">
+                    <Icon className="text-primary" />
+                    <span>{label}</span>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="0 FCFA"
+                    className="flex-1 bg-white dark:bg-black/30 border border-black/15 dark:border-white/10 rounded-xl px-3 py-2 text-sm font-black text-primary text-right focus:outline-none focus:border-primary/50"
+                    value={splitAmounts[key]}
+                    onChange={(e) => setSplitAmounts((prev) => ({ ...prev, [key]: e.target.value }))}
+                  />
+                  {splitRemainingToAllocate > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSplitAmounts((prev) => ({
+                          ...prev,
+                          [key]: String(Math.round(((parseFloat(prev[key]) || 0) + splitRemainingToAllocate) * 100) / 100),
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-primary/15 text-primary hover:bg-primary hover:text-white text-[0.68rem] font-bold whitespace-nowrap transition-colors"
+                    >
+                      + Reste
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="pt-2 mt-2 border-t border-black/10 dark:border-white/10 flex items-center justify-between text-xs font-bold">
+                <span className="text-text-muted">Total réparti : <strong className="text-text-heading">{formatPrice(splitSum)}</strong></span>
+                {splitRemainingToAllocate > 0 ? (
+                  <span className="text-amber-600 dark:text-amber-400">Reste : {formatPrice(splitRemainingToAllocate)}</span>
+                ) : splitRemainingToAllocate < -0.01 ? (
+                  <span className="text-red-500">Trop perçu : {formatPrice(Math.abs(splitRemainingToAllocate))}</span>
+                ) : (
+                  <span className="text-emerald-600 dark:text-emerald-400">✓ Montant exact couvert</span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="w-full flex items-center justify-center gap-3 p-5 bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 rounded-2xl font-black text-lg">
@@ -269,7 +370,7 @@ const InvoiceBuilder = () => {
     const qName = customer.name.trim().toLowerCase();
     const qPhone = customer.phone.trim();
     if (!qName && !qPhone) return [];
-    return customers.filter(c => 
+    return customers.filter(c =>
       (qName && c.name.toLowerCase().includes(qName)) ||
       (qPhone && c.phone && c.phone.includes(qPhone))
     ).slice(0, 5);
@@ -284,7 +385,7 @@ const InvoiceBuilder = () => {
   // Look up customer account balance requiring phone match when name is ambiguous
   const matchedCustomer = useMemo(() => {
     if (!customer.name.trim()) return null;
-    
+
     // Si un numéro de téléphone est renseigné, on cherche le client ayant ce téléphone
     if (customer.phone.trim()) {
       const byPhone = customers.find(c => c.phone && c.phone.trim() === customer.phone.trim());
@@ -310,7 +411,7 @@ const InvoiceBuilder = () => {
     if (!search.trim()) return [];
     return allCashierProducts
       .filter(p => {
-        const matchSearch = 
+        const matchSearch =
           p.name.toLowerCase().includes(search.toLowerCase()) ||
           (p.designation && p.designation.toLowerCase().includes(search.toLowerCase()));
         const pStoreStr = String(p.storeId?._id || p.storeId?.id || p.storeId);
@@ -340,12 +441,12 @@ const InvoiceBuilder = () => {
         return prev.map(l =>
           l.productId === product.id
             ? {
-                ...l,
-                quantity: (l.isNonInventory || l.isPreorder || allowPreorder)
-                  ? l.quantity + 1
-                  : Math.min(Math.max(1, l.stock), l.quantity + 1),
-                isPreorder: l.isPreorder || (!l.isNonInventory && l.quantity + 1 > Number(l.stock || 0)),
-              }
+              ...l,
+              quantity: (l.isNonInventory || l.isPreorder || allowPreorder)
+                ? l.quantity + 1
+                : Math.min(Math.max(1, l.stock), l.quantity + 1),
+              isPreorder: l.isPreorder || (!l.isNonInventory && l.quantity + 1 > Number(l.stock || 0)),
+            }
             : l
         );
       }
@@ -391,12 +492,12 @@ const InvoiceBuilder = () => {
 
   const removeLine = (productId) => setLines(prev => prev.filter(l => l.productId !== productId));
 
-  const handlePay = async (method, accountPayment = 0, initialPayment = null, immediateDelivery = false) => {
+  const handlePay = async (method, accountPayment = 0, initialPayment = null, immediateDelivery = false, splitPayments = null) => {
     const customerInfo = matchedCustomer
       ? { id: matchedCustomer.id, name: matchedCustomer.name, phone: matchedCustomer.phone }
       : customer;
     try {
-      const sale = await completeInvoiceSale(method, lines, customerInfo, discount, accountPayment, initialPayment, immediateDelivery);
+      const sale = await completeInvoiceSale(method, lines, customerInfo, discount, accountPayment, initialPayment, immediateDelivery, splitPayments);
       if (sale) {
         setCompletedSale(sale);
         setShowPayment(false);
@@ -472,7 +573,7 @@ const InvoiceBuilder = () => {
           <div className="absolute top-full left-0 right-0 mt-1 glass-panel-strong rounded-xl z-50 overflow-hidden shadow-xl border border-black/10 dark:border-white/10">
             <div className="px-3 py-1.5 bg-black/5 dark:bg-white/5 text-[0.62rem] font-bold text-text-muted uppercase tracking-widest flex justify-between items-center">
               <span>Clients existants trouvés ({customerSuggestions.length})</span>
-              <button 
+              <button
                 type="button"
                 className="text-xs text-primary hover:underline"
                 onClick={() => setShowCustomerDropdown(false)}
@@ -556,11 +657,10 @@ const InvoiceBuilder = () => {
             />
           </div>
           <label
-            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-[0.72rem] font-bold cursor-pointer select-none shrink-0 transition-colors ${
-              allowPreorder
+            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-[0.72rem] font-bold cursor-pointer select-none shrink-0 transition-colors ${allowPreorder
                 ? 'bg-purple-500/15 border-purple-500/40 text-purple-600 dark:text-purple-400'
                 : 'bg-black/[0.03] dark:bg-white/[0.03] border-black/10 dark:border-white/10 text-text-secondary'
-            }`}
+              }`}
             title="Activer pour facturer un article actuellement en rupture (stock 0) en attente de réapprovisionnement"
           >
             <Switch size="small" checked={allowPreorder} onChange={setAllowPreorder} />
@@ -584,7 +684,7 @@ const InvoiceBuilder = () => {
                     {p.storeName && <span className="text-[0.6rem] text-text-muted opacity-50">• {p.storeName}</span>}
                   </div>
                 </div>
-                
+
                 {/* Available Stock Display in the middle */}
                 <div className="flex-1 text-center hidden md:block">
                   <div className="inline-flex flex-col items-center px-4 py-1 rounded-lg bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5">

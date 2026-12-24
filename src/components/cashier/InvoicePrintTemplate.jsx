@@ -430,6 +430,126 @@ const InvoicePrintTemplate = ({ sale, settingsOverride = null, padded = true }) 
         </tbody>
       </table>
 
+      {/* ── MODE DE PAIEMENT (cases cochées automatiquement + montants si mixte/partiel) ── */}
+      {(() => {
+        const normalizeMethod = (m) =>
+          String(m || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+
+        const classifyMethod = (m) => {
+          const n = normalizeMethod(m);
+          if (n.includes('compte client') || n.includes('depot')) return 'deposit';
+          if (n.includes('espece') || n.includes('cash')) return 'cash';
+          if (n.includes('banque') || n.includes('virement') || n.includes('cheque') || n.includes('bank')) return 'bank';
+          if (
+            n.includes('electronique') ||
+            n.includes('carte') ||
+            n.includes('mobile') ||
+            n.includes('orange') ||
+            n.includes('mtn') ||
+            n.includes('momo') ||
+            n === 'om'
+          ) return 'electronic';
+          return null;
+        };
+
+        const rawPayments = (Array.isArray(sale.payments) && sale.payments.length > 0)
+          ? sale.payments
+          : (Array.isArray(sale.paymentHistory) && sale.paymentHistory.length > 0 ? sale.paymentHistory : []);
+
+        const totalsByKind = { cash: 0, bank: 0, electronic: 0, deposit: 0 };
+        if (rawPayments.length > 0) {
+          rawPayments.forEach((p) => {
+            const amt = Number(p.amount || 0);
+            if (!(amt > 0)) return;
+            const kind = classifyMethod(p.method);
+            if (kind) totalsByKind[kind] = Math.round((totalsByKind[kind] + amt) * 100) / 100;
+          });
+        } else {
+          const hasAnyPayment =
+            (Number(sale.amountPaid) || 0) > 0 ||
+            sale.paymentStatus === 'paid' ||
+            sale.paymentStatus === 'fully_paid' ||
+            (sale.paymentStatus !== 'unpaid' && !(Number(sale.amountDue) > 0 && !(Number(sale.amountPaid) > 0)));
+          if (hasAnyPayment && sale.paymentMethod) {
+            const kind = classifyMethod(sale.paymentMethod);
+            if (kind) totalsByKind[kind] = Number(sale.amountPaid ?? sale.total ?? 0) || 1;
+          }
+        }
+
+        const isCash = totalsByKind.cash > 0;
+        const isBank = totalsByKind.bank > 0;
+        const isElectronic = totalsByKind.electronic > 0;
+        const isDeposit = totalsByKind.deposit > 0;
+        const activeKindsCount = [isCash, isBank, isElectronic, isDeposit].filter(Boolean).length;
+        // Afficher les montants par mode dès qu'il y a paiement mixte (>1 mode) ou paiement partiel
+        const showAmounts = activeKindsCount > 1 || hasDue;
+        const fmtAmt = (v) => `${Math.round(Number(v || 0)).toLocaleString('fr-FR')} F`;
+
+        const boxStyle = {
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: S(11),
+          height: S(11),
+          border: `1.5px solid ${INK}`,
+          marginRight: S(4),
+          fontSize: fFoot(0.95),
+          fontWeight: 900,
+          lineHeight: 1,
+          color: INK,
+          verticalAlign: 'middle',
+        };
+
+        const itemWrap = {
+          display: 'inline-flex',
+          alignItems: 'center',
+          fontWeight: strong,
+          fontSize: fFoot(0.92),
+          color: INK,
+        };
+
+        return (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: S(8),
+              borderTop: line(1),
+              padding: `${S(2.5)} ${S(6)}`,
+              color: INK,
+            }}
+          >
+            <span style={{ fontWeight: 900, fontSize: fFoot(0.9), textTransform: 'uppercase' }}>
+              Mode de paiement :
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: S(12) }}>
+              <span style={itemWrap}>
+                <span style={boxStyle}>{isCash ? '✓' : ''}</span>
+                Paiement Espèces{showAmounts && isCash ? ` (${fmtAmt(totalsByKind.cash)})` : ''}
+              </span>
+              <span style={itemWrap}>
+                <span style={boxStyle}>{isBank ? '✓' : ''}</span>
+                Banque{showAmounts && isBank ? ` (${fmtAmt(totalsByKind.bank)})` : ''}
+              </span>
+              <span style={itemWrap}>
+                <span style={boxStyle}>{isElectronic ? '✓' : ''}</span>
+                Paiement Électronique{showAmounts && isElectronic ? ` (${fmtAmt(totalsByKind.electronic)})` : ''}
+              </span>
+              {isDeposit && (
+                <span style={{ fontSize: fFoot(0.85), fontStyle: 'italic', fontWeight: strong }}>
+                  (Dépôt client{showAmounts ? ` : ${fmtAmt(totalsByKind.deposit)}` : ''})
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ── SIGNATURES ── */}
       {L.footer.visible && (
         <table style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', borderTop: line(2), marginTop: S(L.footer.gapBefore) }}>

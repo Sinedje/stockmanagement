@@ -12,10 +12,12 @@ import PreordersModal from './PreordersModal';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
 import MySelect from '../common/Select';
-import { CheckCircleOutlined, CloseCircleOutlined, DeleteOutlined, EyeOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, PlusCircleOutlined, PlusOutlined, PrinterOutlined, SaveOutlined, SearchOutlined, ShopOutlined, TagsOutlined, UnorderedListOutlined, UserOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, CloseCircleOutlined, DeleteOutlined, EyeOutlined, FileTextOutlined, HistoryOutlined, InboxOutlined, PlusCircleOutlined, PlusOutlined, PrinterOutlined, SaveOutlined, SearchOutlined, SettingOutlined, ShopOutlined, TagsOutlined, UnorderedListOutlined, UserOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Segmented, message, Select } from 'antd';
 import CatalogManagement from './CatalogManagement';
 import CategoryManagerModal from '../catalog/CategoryManagerModal';
+import StockEntryPrintSettingsModal from './StockEntryPrintSettingsModal';
+import { loadStockEntryPrintSettings, printStockEntryWithSettings } from '../../utils/stockEntryPrintSettings';
 
 const StockEntryPanel = () => {
   const t = useT();
@@ -35,6 +37,7 @@ const StockEntryPanel = () => {
   const [isSaved, setIsSaved] = useState(false);
   const [activeMode, setActiveMode] = useState('reception'); // 'reception', 'catalog', 'history'
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [printSettingsModalOpen, setPrintSettingsModalOpen] = useState(false);
   const [preordersModalOpen, setPreordersModalOpen] = useState(false);
   const [preorderHighlightNames, setPreorderHighlightNames] = useState([]);
   const canManageCategories = ['ceo', 'manager', 'admin'].includes(currentUser?.role);
@@ -273,16 +276,73 @@ const StockEntryPanel = () => {
     }
   };
 
+  const getItemCatalogDesignation = (item) => {
+    if (!item) return '';
+    if (item.designation && String(item.designation).trim()) return String(item.designation).trim();
+    const byId = item.productId ? productLookup.get(String(item.productId)) : null;
+    if (byId?.designation && String(byId.designation).trim()) return String(byId.designation).trim();
+    const byName = item.name ? productLookup.get(`name:${String(item.name).toLowerCase().trim()}`) : null;
+    if (byName?.designation && String(byName.designation).trim()) return String(byName.designation).trim();
+    return item.name || '';
+  };
+
   const handlePrint = () => {
-    window.print();
+    const isPast = activeMode === 'history' && selectedPastEntry;
+    const entry = isPast ? selectedPastEntry : null;
+    const targetItems = entry ? (entry.items || []) : entryItems;
+    const targetSummary = entry ? pastEntrySummary : currentSummary;
+    const targetStoreName = entry
+      ? (stores.find(s => String(s.id) === String(entry.storeId))?.name || currentStore?.name || 'STOCK EXPERT')
+      : (currentStore?.name || 'STOCK EXPERT');
+    const settings = loadStockEntryPrintSettings(currentUser?.id);
+
+    printStockEntryWithSettings(
+      {
+        companySettings,
+        storeName: targetStoreName,
+        supplier: entry ? entry.supplier : supplier,
+        noteNumber: entry ? (entry.noteNumber || entry.reference) : noteNumber,
+        date: entry ? entry.date : new Date().toISOString(),
+        status: entry?.status,
+        cancelledAt: entry?.cancelledAt,
+        cancelledBy: entry?.cancelledBy,
+        items: targetItems,
+        summary: targetSummary,
+        getMinPrice: (it) => getStockEntryItemMinPrice(it, productLookup),
+        getDesignation: getItemCatalogDesignation,
+        formatPrice,
+      },
+      settings,
+      { title: `Bon d'entrée ${(entry ? (entry.noteNumber || entry.reference) : noteNumber) || ''}`.trim() }
+    );
   };
 
   const handlePrintPastEntry = (entry) => {
+    if (!entry) return;
     setSelectedPastEntry(entry);
-    // Short delay to allow modal rendering then trigger print
-    setTimeout(() => {
-      window.print();
-    }, 300);
+    const entrySummary = computeStockEntrySummary(entry.items || [], productLookup);
+    const targetStoreName = stores.find(s => String(s.id) === String(entry.storeId))?.name || currentStore?.name || 'STOCK EXPERT';
+    const settings = loadStockEntryPrintSettings(currentUser?.id);
+
+    printStockEntryWithSettings(
+      {
+        companySettings,
+        storeName: targetStoreName,
+        supplier: entry.supplier,
+        noteNumber: entry.noteNumber || entry.reference,
+        date: entry.date,
+        status: entry.status,
+        cancelledAt: entry.cancelledAt,
+        cancelledBy: entry.cancelledBy,
+        items: entry.items || [],
+        summary: entrySummary,
+        getMinPrice: (it) => getStockEntryItemMinPrice(it, productLookup),
+        getDesignation: getItemCatalogDesignation,
+        formatPrice,
+      },
+      settings,
+      { title: `Bon d'entrée ${entry.noteNumber || entry.reference || ''}`.trim() }
+    );
   };
 
   const userRole = currentUser?.role || 'cashier';
@@ -323,15 +383,26 @@ const StockEntryPanel = () => {
       {/* Bascule de mode — même Toolbar que les autres écrans */}
       <Toolbar
         right={
-          canManageCategories ? (
-            <Button
-              icon={<TagsOutlined />}
-              onClick={() => setCategoryModalOpen(true)}
-              className="font-bold text-xs"
-            >
-              Gérer les catégories
-            </Button>
-          ) : null
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeMode !== 'catalog' && (
+              <Button
+                icon={<SettingOutlined />}
+                onClick={() => setPrintSettingsModalOpen(true)}
+                className="font-bold text-xs"
+              >
+                Réglages impression
+              </Button>
+            )}
+            {canManageCategories && (
+              <Button
+                icon={<TagsOutlined />}
+                onClick={() => setCategoryModalOpen(true)}
+                className="font-bold text-xs"
+              >
+                Gérer les catégories
+              </Button>
+            )}
+          </div>
         }
       >
         <Segmented
@@ -967,7 +1038,7 @@ const StockEntryPanel = () => {
               </div>
               <div className="flex justify-end gap-3">
                 <Button onClick={() => setSelectedPastEntry(null)}>{t('s.fermer')}</Button>
-                <Button type="primary" icon={<PrinterOutlined style={{ fontSize: 16 }} />} onClick={() => window.print()} className="bg-primary text-white border-none" >
+                <Button type="primary" icon={<PrinterOutlined style={{ fontSize: 16 }} />} onClick={handlePrint} className="bg-primary text-white border-none" >
                   {t('s.imprimer_ce_bon')}
                 </Button>
               </div>
@@ -1093,189 +1164,20 @@ const StockEntryPanel = () => {
         </Modal>
       )}
 
-      {/* Hidden Reception Note for Printing - Always rendered in the DOM but hidden */}
-      <style>
-        {`
-          .print-only { display: none; }
-          @media print {
-            body * { visibility: hidden; }
-            #reception-note, #reception-note * { visibility: visible; }
-            #reception-note {
-              display: block !important;
-              position: absolute; left: 0; top: 0; width: 100%;
-              color: black !important; background: white !important;
-              padding: 20px 30px;
-              box-sizing: border-box;
-            }
-            .no-print { display: none !important; }
-            #reception-note table { width: 100%; border-collapse: collapse; margin-top: 15px; color: black !important; }
-            #reception-note th, #reception-note td {
-              border: 1px solid #444;
-              padding: 6px 10px;
-              font-size: 9.5pt;
-              -webkit-print-color-adjust: exact !important;
-              print-color-adjust: exact !important;
-            }
-            #reception-note th {
-              background-color: #f2f2f2 !important;
-              font-weight: bold;
-            }
-            #reception-note tr {
-              page-break-inside: avoid !important;
-              break-inside: avoid !important;
-            }
-            #reception-note tfoot {
-              display: table-row-group !important;
-            }
-          }
-        `}
-      </style>
-      <div id="reception-note" className="print-only">
-        {/* En-tête Entreprise */}
-        <div style={{ textAlign: 'center', marginBottom: '22px', borderBottom: '2px solid #222', paddingBottom: '14px' }}>
-          <h1 style={{ margin: 0, fontSize: '22pt', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', color: '#111' }}>
-            {companySettings?.name || 'GROUPE T. GRAND ZANGUE'}
-          </h1>
-          {companySettings?.activity && (
-            <p style={{ margin: '4px 0 6px 0', fontSize: '9pt', fontWeight: '600', color: '#444', textTransform: 'uppercase' }}>
-              {companySettings.activity}
-            </p>
-          )}
-          <div style={{ margin: '4px 0 10px 0', fontSize: '9pt', color: '#555' }}>
-            {companySettings?.phones && <span style={{ marginRight: '20px' }}>Tél : <strong>{companySettings.phones}</strong></span>}
-            {companySettings?.ncc && <span style={{ marginRight: '20px' }}>NIU : <strong>{companySettings.ncc}</strong></span>}
-            {companySettings?.rccm && <span>RCCM : <strong>{companySettings.rccm}</strong></span>}
-          </div>
-
-          <div style={{ backgroundColor: '#f5f5f5', border: '1px solid #ddd', borderRadius: '6px', padding: '7px 16px', display: 'inline-block', marginTop: '4px' }}>
-            <h2 style={{ margin: 0, fontSize: '15pt', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1.5px' }}>
-              {t('s.bon_d_entree_de_marchandise')}
-            </h2>
-            <p style={{ margin: '2px 0 0 0', fontSize: '9pt', color: '#555' }}>
-              {t('s.document_de_reception_de_stock')} — Magasin : <strong>{((activeMode === 'history' && selectedPastEntry) ? stores.find(s => s.id === selectedPastEntry.storeId)?.name : currentStore?.name) || 'STOCK EXPERT'}</strong>
-            </p>
-          </div>
-        </div>
-
-        {((activeMode === 'history' && selectedPastEntry?.status === 'cancelled')) && (
-          <div style={{
-            border: '2px dashed #dc2626',
-            backgroundColor: '#fef2f2',
-            color: '#dc2626',
-            padding: '10px 14px',
-            borderRadius: '6px',
-            marginBottom: '15px',
-            textAlign: 'center',
-            fontWeight: '900',
-            fontSize: '13pt',
-            textTransform: 'uppercase',
-            letterSpacing: '1px'
-          }}>
-            ⚠️ CE BON D'ENTRÉE A ÉTÉ ANNULÉ {selectedPastEntry.cancelledAt ? `LE ${new Date(selectedPastEntry.cancelledAt).toLocaleDateString('fr-FR')}` : ''} {selectedPastEntry.cancelledBy ? `PAR ${selectedPastEntry.cancelledBy.toUpperCase()}` : ''}
-          </div>
-        )}
-
-        {/* Informations du bon sur une seule ligne espacée (sans cadres) */}
-        <div style={{ textAlign: 'center', margin: '0 0 12px 0', fontSize: '9.5pt', color: '#111' }}>
-          <span style={{ marginRight: '20px' }}>
-            {t('s.fournisseur')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? selectedPastEntry.supplier : (supplier || 'Non spécifié')}</strong>
-          </span>
-          <span style={{ marginRight: '20px' }}>
-            {String(t('s.n_bon_livraison')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? (selectedPastEntry.noteNumber || selectedPastEntry.reference) : (noteNumber || 'N/A')}</strong>
-          </span>
-          <span style={{ marginRight: '20px' }}>
-            {String(t('s.date_2')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? new Date(selectedPastEntry.date).toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR')}</strong>
-          </span>
-          <span>
-            {String(t('s.magasin_2')).replace(/\s*:\s*$/, '')} : <strong>{(activeMode === 'history' && selectedPastEntry) ? stores.find(s => s.id === selectedPastEntry.storeId)?.name : currentStore?.name}</strong>
-          </span>
-        </div>
-
-        {/* Tableau Réception & Calcul Prix Minimum de Vente */}
-        <table>
-          <thead>
-            <tr>
-              <th style={{ textAlign: 'left' }}>{t('s.designation_de_l_article')}</th>
-              <th style={{ textAlign: 'center', width: '60px' }}>{t('s.quantite')}</th>
-              <th style={{ textAlign: 'right', width: '110px' }}>{t('s.prix_d_achat_unit')}</th>
-              <th style={{ textAlign: 'right', width: '125px' }}>Total Achat</th>
-              <th style={{ textAlign: 'right', width: '135px', color: '#1d4ed8' }}>Prix Minimum de Vente</th>
-              <th style={{ textAlign: 'right', width: '125px', color: '#15803d' }}>Bénéfice</th>
-            </tr>
-          </thead>
-          <tbody>
-            {((activeMode === 'history' && selectedPastEntry) ? (selectedPastEntry.items || []) : entryItems).map(item => {
-              const qty = Number(item.quantity || 0);
-              const cost = Number(item.cost || 0);
-              const minSelling = getStockEntryItemMinPrice(item, productLookup);
-              const totalCostLine = Math.round(qty * cost * 100) / 100;
-              const totalSellLine = Math.round((qty * minSelling) * 100) / 100;
-              const lineProfit = Math.round((totalSellLine - totalCostLine) * 100) / 100;
-
-              return (
-                <tr key={item.productId || item.id} style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                  <td style={{ fontWeight: 'bold' }}>{item.name}</td>
-                  <td style={{ textAlign: 'center' }}>{qty}</td>
-                  <td style={{ textAlign: 'right' }}>{formatPrice(cost)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 'bold' }}>{formatPrice(totalCostLine)}</td>
-                  <td style={{ textAlign: 'right', color: '#1d4ed8' }}>{formatPrice(minSelling)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 'bold', color: lineProfit >= 0 ? '#15803d' : '#dc2626' }}>
-                    {lineProfit >= 0 ? '+' : ''}{formatPrice(lineProfit)}
-                  </td>
-                </tr>
-              );
-            })}
-
-            {/* TOTAUX EN FIN DE TABLEAU UNIQUEMENT (SUR LA DERNIÈRE PAGE) */}
-            <tr style={{ backgroundColor: '#f8fafc', borderTop: '2px solid #222', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-              <td colSpan="4" style={{ textAlign: 'right', fontWeight: 'bold', fontSize: '10pt', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px', padding: '9px 12px' }}>
-                TOTAL PRIX D'ACHAT :
-              </td>
-              <td colSpan="2" style={{ textAlign: 'right', fontWeight: '900', fontSize: '11.5pt', color: '#0f172a', whiteSpace: 'nowrap', padding: '9px 12px' }}>
-                {formatPrice(((activeMode === 'history' && selectedPastEntry) ? pastEntrySummary : currentSummary).totalCost)}
-              </td>
-            </tr>
-
-            <tr style={{ backgroundColor: '#eff6ff', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-              <td colSpan="4" style={{ textAlign: 'right', fontWeight: 'bold', fontSize: '10pt', color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.5px', padding: '9px 12px' }}>
-                TOTAL PRIX MINIMUM DE VENTE :
-              </td>
-              <td colSpan="2" style={{ textAlign: 'right', fontWeight: '900', fontSize: '11.5pt', color: '#1d4ed8', whiteSpace: 'nowrap', padding: '9px 12px' }}>
-                {formatPrice(((activeMode === 'history' && selectedPastEntry) ? pastEntrySummary : currentSummary).totalMinSelling)}
-              </td>
-            </tr>
-
-            <tr style={{ backgroundColor: '#dcfce7', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-              <td colSpan="4" style={{ textAlign: 'right', fontWeight: '900', fontSize: '10.5pt', color: '#15803d', textTransform: 'uppercase', letterSpacing: '0.5px', padding: '10px 12px' }}>
-                BÉNÉFICE ESTIMÉ (VENTE MIN. − ACHAT) :
-              </td>
-              <td colSpan="2" style={{ textAlign: 'right', fontWeight: '900', fontSize: '13pt', color: '#15803d', whiteSpace: 'nowrap', padding: '10px 12px' }}>
-                {(() => {
-                  const s = (activeMode === 'history' && selectedPastEntry) ? pastEntrySummary : currentSummary;
-                  return `${s.totalProfit >= 0 ? '+' : ''}${formatPrice(s.totalProfit)}`;
-                })()}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Signatures */}
-        <div style={{ marginTop: '40px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '80px', textAlign: 'center', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-          <div>
-            <p style={{ fontWeight: 'bold', textDecoration: 'underline', fontSize: '10pt', margin: 0 }}>{t('s.le_chef_d_agence')}</p>
-            <p style={{ fontSize: '8pt', color: '#888', marginTop: '45px' }}>(Signature et Cachet)</p>
-          </div>
-          <div>
-            <p style={{ fontWeight: 'bold', textDecoration: 'underline', fontSize: '10pt', margin: 0 }}>{t('s.le_chef_magasinier')}</p>
-            <p style={{ fontSize: '8pt', color: '#888', marginTop: '45px' }}>(Signature et Cachet)</p>
-          </div>
-        </div>
-      </div>
-
       <CategoryManagerModal
         open={categoryModalOpen}
         onClose={() => setCategoryModalOpen(false)}
       />
+
+      {printSettingsModalOpen && (
+        <StockEntryPrintSettingsModal
+          open={printSettingsModalOpen}
+          onClose={() => setPrintSettingsModalOpen(false)}
+          userId={currentUser?.id}
+          companySettings={companySettings}
+          storeName={currentStore?.name}
+        />
+      )}
 
     </div>
   );

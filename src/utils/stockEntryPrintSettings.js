@@ -23,14 +23,14 @@ export const DEFAULT_STOCK_ENTRY_PRINT_SETTINGS = {
   minFontPx: 7,
   fontFamily: 'Arial, Helvetica, sans-serif',
   boldText: true,
-  marginTopMm: 4,
-  marginRightMm: 5,
-  marginBottomMm: 4,
-  marginLeftMm: 5,
+  marginTopMm: 1,
+  marginRightMm: 4,
+  marginBottomMm: 2,
+  marginLeftMm: 4,
   fitToPage: true,
 };
 
-const STORAGE_PREFIX = 'stockEntryPrintSettings:v1:';
+const STORAGE_PREFIX = 'stockEntryPrintSettings:v2:';
 const LAST_USER_KEY = 'stockEntryPrintSettings:activeUserId';
 
 const clamp = (n, min, max, fallback) => {
@@ -55,10 +55,10 @@ export const sanitizeStockEntryPrintSettings = (raw = {}) => {
     s.fontFamily = DEFAULT_STOCK_ENTRY_PRINT_SETTINGS.fontFamily;
   }
   s.boldText = Boolean(s.boldText);
-  s.marginTopMm = clamp(s.marginTopMm, 0, 25, 4);
-  s.marginRightMm = clamp(s.marginRightMm, 0, 25, 5);
-  s.marginBottomMm = clamp(s.marginBottomMm, 0, 25, 4);
-  s.marginLeftMm = clamp(s.marginLeftMm, 0, 25, 5);
+  s.marginTopMm = clamp(s.marginTopMm, 0, 25, 1);
+  s.marginRightMm = clamp(s.marginRightMm, 0, 25, 4);
+  s.marginBottomMm = clamp(s.marginBottomMm, 0, 25, 2);
+  s.marginLeftMm = clamp(s.marginLeftMm, 0, 25, 4);
   s.fitToPage = s.fitToPage !== false;
   return s;
 };
@@ -166,6 +166,7 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
     items = [],
     summary = { totalCost: 0, totalMinSelling: 0, totalProfit: 0 },
     getMinPrice,
+    getDesignation,
     formatPrice = (v) => `${Number(v || 0).toLocaleString('fr-FR')} FCFA`,
   } = data || {};
 
@@ -173,13 +174,14 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
     const qty = Number(item.quantity || 0);
     const cost = Number(item.cost || 0);
     const minSelling = typeof getMinPrice === 'function' ? Number(getMinPrice(item) || 0) : Number(item.minSellingPrice || 0);
+    const displayLabel = (typeof getDesignation === 'function' ? getDesignation(item) : (item.designation || '')) || item.name || '';
     const totalCostLine = Math.round(qty * cost * 100) / 100;
     const totalSellLine = Math.round(qty * minSelling * 100) / 100;
     const lineProfit = Math.round((totalSellLine - totalCostLine) * 100) / 100;
 
     return `
       <tr>
-        <td style="font-weight:${strong};text-align:left;">${esc(item.name)}</td>
+        <td style="font-weight:${strong};text-align:left;">${esc(displayLabel)}</td>
         <td style="text-align:center;white-space:nowrap;">${esc(qty)}</td>
         <td style="text-align:right;white-space:nowrap;">${esc(formatPrice(cost))}</td>
         <td style="text-align:right;font-weight:${strong};white-space:nowrap;">${esc(formatPrice(totalCostLine))}</td>
@@ -292,16 +294,20 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
       #inner, #inner * { color: #000000 !important; }
       .se-table {
         width: 100%;
+        table-layout: fixed;
         border-collapse: collapse;
-        font-size: calc(var(--inv-fs) * 0.92);
+        font-size: calc(var(--inv-fs) * 0.9);
       }
       .se-table th, .se-table td {
         border: 1px solid #000;
-        padding: calc(3px * var(--inv-k)) calc(5px * var(--inv-k));
+        padding: calc(2px * var(--inv-k)) calc(3.5px * var(--inv-k));
+        line-height: 1.15;
+        overflow-wrap: break-word;
       }
       .se-table th {
         background: #f0f0f0;
         font-weight: 800;
+        font-size: calc(var(--inv-fs) * 0.84);
       }
       @media print {
         ${s.fitToPage ? `
@@ -319,21 +325,21 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
       <div id="sheet">
         <div id="inner">
           <div class="inv-root" style="--inv-k:1;--inv-fs:calc(${s.baseFontPx}px * var(--inv-k));width:100%;">
-            <!-- En-tête Entreprise centré -->
-            <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:calc(5px * var(--inv-k));margin-bottom:calc(6px * var(--inv-k));">
-              <div style="font-size:calc(var(--inv-fs) * 1.45);font-weight:900;text-transform:uppercase;letter-spacing:0.5px;line-height:1.15;">
+            <!-- En-tête Entreprise centré (sans vide inutile au-dessus) -->
+            <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:calc(3px * var(--inv-k));margin-bottom:calc(4px * var(--inv-k));">
+              <div style="font-size:calc(var(--inv-fs) * 1.38);font-weight:900;text-transform:uppercase;letter-spacing:0.4px;line-height:1.1;margin:0;">
                 ${esc(companySettings?.name || 'GROUPE T. GRAND ZANGUE')}
               </div>
-              ${companySettings?.activity ? `<div style="font-size:calc(var(--inv-fs) * 0.82);font-weight:${strong};text-transform:uppercase;margin-top:calc(1px * var(--inv-k));">${esc(companySettings.activity)}</div>` : ''}
-              <div style="font-size:calc(var(--inv-fs) * 0.82);margin-top:calc(2px * var(--inv-k));">
-                ${companySettings?.phones ? `<span style="margin-right:14px;">Tél : <strong>${esc(companySettings.phones)}</strong></span>` : ''}
-                ${companySettings?.ncc ? `<span style="margin-right:14px;">NIU : <strong>${esc(companySettings.ncc)}</strong></span>` : ''}
+              ${companySettings?.activity ? `<div style="font-size:calc(var(--inv-fs) * 0.8);font-weight:${strong};text-transform:uppercase;line-height:1.12;margin-top:calc(1px * var(--inv-k));">${esc(companySettings.activity)}</div>` : ''}
+              <div style="font-size:calc(var(--inv-fs) * 0.8);line-height:1.15;margin-top:calc(1px * var(--inv-k));">
+                ${companySettings?.phones ? `<span style="margin-right:12px;">Tél : <strong>${esc(companySettings.phones)}</strong></span>` : ''}
+                ${companySettings?.ncc ? `<span style="margin-right:12px;">NIU : <strong>${esc(companySettings.ncc)}</strong></span>` : ''}
                 ${companySettings?.rccm ? `<span>RCCM : <strong>${esc(companySettings.rccm)}</strong></span>` : ''}
               </div>
-              <div style="margin-top:calc(4px * var(--inv-k));font-size:calc(var(--inv-fs) * 1.12);font-weight:900;text-transform:uppercase;letter-spacing:0.8px;">
+              <div style="margin-top:calc(3px * var(--inv-k));font-size:calc(var(--inv-fs) * 1.06);font-weight:900;text-transform:uppercase;letter-spacing:0.6px;line-height:1.1;">
                 BON D'ENTRÉE DE MARCHANDISE
               </div>
-              <div style="font-size:calc(var(--inv-fs) * 0.82);">
+              <div style="font-size:calc(var(--inv-fs) * 0.78);line-height:1.1;">
                 Document de réception de stock — Magasin : <strong>${esc(storeName)}</strong>
               </div>
             </div>
@@ -341,23 +347,31 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
             ${cancelledHtml}
 
             <!-- Informations du bon sur une seule ligne centrée et espacée (sans cadres) -->
-            <div style="text-align:center;margin-bottom:calc(6px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.92);">
-              <span style="margin-right:16px;">Fournisseur : <strong>${esc(supplier || 'Non spécifié')}</strong></span>
-              <span style="margin-right:16px;">N° Bon Livraison : <strong>${esc(noteNumber || 'N/A')}</strong></span>
-              <span style="margin-right:16px;">Date : <strong>${esc(fmtDate(date))}</strong></span>
+            <div style="text-align:center;margin-bottom:calc(4px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.88);line-height:1.15;">
+              <span style="margin-right:14px;">Fournisseur : <strong>${esc(supplier || 'Non spécifié')}</strong></span>
+              <span style="margin-right:14px;">N° Bon Livraison : <strong>${esc(noteNumber || 'N/A')}</strong></span>
+              <span style="margin-right:14px;">Date : <strong>${esc(fmtDate(date))}</strong></span>
               <span>Magasin : <strong>${esc(storeName)}</strong></span>
             </div>
 
-            <!-- Tableau Articles & Totaux -->
+            <!-- Tableau Articles & Totaux (colonne Désignation élargie à 42% pour éviter les retours à la ligne excessifs) -->
             <table class="se-table">
+              <colgroup>
+                <col style="width:42%;" />
+                <col style="width:6%;" />
+                <col style="width:13%;" />
+                <col style="width:14%;" />
+                <col style="width:12%;" />
+                <col style="width:13%;" />
+              </colgroup>
               <thead>
                 <tr>
                   <th style="text-align:left;">Désignation de l'Article</th>
-                  <th style="text-align:center;width:9%;">Qté</th>
-                  <th style="text-align:right;width:15%;">P.U. Achat</th>
-                  <th style="text-align:right;width:17%;">Total Achat</th>
-                  <th style="text-align:right;width:15%;">Prix Min. Vente</th>
-                  <th style="text-align:right;width:15%;">Bénéfice</th>
+                  <th style="text-align:center;">Qté</th>
+                  <th style="text-align:right;">P.U. Achat</th>
+                  <th style="text-align:right;">Total Achat</th>
+                  <th style="text-align:right;">Prix Min.</th>
+                  <th style="text-align:right;">Bénéfice</th>
                 </tr>
               </thead>
               <tbody>
@@ -378,15 +392,15 @@ export const buildStockEntryPrintDocument = (data, settingsInput, opts = {}) => 
             </table>
 
             <!-- Signatures -->
-            <table style="width:100%;border-collapse:collapse;margin-top:calc(12px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.88);">
+            <table style="width:100%;border-collapse:collapse;margin-top:calc(8px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.84);">
               <tr>
                 <td style="width:50%;text-align:center;vertical-align:top;">
                   <div style="font-weight:800;text-decoration:underline;">Le Chef d'Agence</div>
-                  <div style="margin-top:calc(20px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.76);">(Signature et Cachet)</div>
+                  <div style="margin-top:calc(16px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.74);">(Signature et Cachet)</div>
                 </td>
                 <td style="width:50%;text-align:center;vertical-align:top;">
                   <div style="font-weight:800;text-decoration:underline;">Le Chef Magasinier</div>
-                  <div style="margin-top:calc(20px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.76);">(Signature et Cachet)</div>
+                  <div style="margin-top:calc(16px * var(--inv-k));font-size:calc(var(--inv-fs) * 0.74);">(Signature et Cachet)</div>
                 </td>
               </tr>
             </table>

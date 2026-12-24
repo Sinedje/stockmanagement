@@ -246,8 +246,8 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
         <head>
           <title>État des Créances Clients</title>
           <style>
-            @page { size: A4 portrait; margin: 10mm; }
-            body { font-family: Arial, sans-serif; color: #111; margin: 0; padding: 0; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            @page { size: A4 portrait; margin: 0; }
+            body { font-family: Arial, sans-serif; color: #111; margin: 0; padding: 10mm; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             table { width: 100%; border-collapse: collapse; margin-top: 8px; }
             th, td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; vertical-align: top; }
             th { background: #f1f5f9; font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.3px; }
@@ -259,9 +259,9 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
         </head>
         <body>
           ${printHeaderHtml(companySettings, {
-            title: 'ÉTAT DÉTAILLÉ DES CRÉANCES CLIENTS',
-            subtitle: startDate || endDate ? `Période : ${startDate || '...'} au ${endDate || '...'}` : 'Toutes périodes confondues',
-          })}
+      title: 'ÉTAT DÉTAILLÉ DES CRÉANCES CLIENTS',
+      subtitle: startDate || endDate ? `Période : ${startDate || '...'} au ${endDate || '...'}` : 'Toutes périodes confondues',
+    })}
           <div class="kpis">
             <div class="kpi"><div class="kpi-label">Factures en créance</div><div class="kpi-val">${receivablesSummary.count}</div></div>
             <div class="kpi"><div class="kpi-label">Total Facturé</div><div class="kpi-val">${esc(formatPrice(receivablesSummary.totalInvoiced))}</div></div>
@@ -385,11 +385,10 @@ const CEODashboardHome = ({ onNavigate, availableTabs }) => {
           <button
             type="button"
             onClick={() => { setStartDate(todayYmd); setEndDate(todayYmd); }}
-            className={`px-2.5 py-1.5 rounded-lg text-[0.72rem] font-bold transition-colors shrink-0 cursor-pointer ${
-              startDate === todayYmd && endDate === todayYmd
+            className={`px-2.5 py-1.5 rounded-lg text-[0.72rem] font-bold transition-colors shrink-0 cursor-pointer ${startDate === todayYmd && endDate === todayYmd
                 ? 'bg-primary text-white shadow-xs'
                 : 'bg-black/5 dark:bg-white/5 text-text-secondary hover:bg-primary/10 hover:text-primary'
-            }`}
+              }`}
           >
             Aujourd'hui
           </button>

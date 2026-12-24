@@ -460,24 +460,106 @@ const FinancialReport = () => {
   }, [myVersements, isCustomRangeMode, customRangeBounds, reportType, targetClosureKey, isBackdatedMode, myCashReports]);
 
   // Vérifier si la journée comptable sélectionnée est déjà clôturée pour ce caissier.
-  const hasClosedSelectedDate = useMemo(() =>
-    closedDateKeys.has(targetClosureKey),
-    [closedDateKeys, targetClosureKey]
-  );
+  // Important : si un bilan de rattrapage (veille) ou sur plage partielle a été validé aujourd'hui
+  // mais qu'il existe encore des factures non clôturées pour cette journée, on NE bloque PAS la clôture !
+  const hasUnclosedInvoicesOnSelectedDate = useMemo(() => {
+    if (!targetClosureKey) return false;
+    return myAllSales.some((s) => {
+      if (!s.invoiceNumber) return false;
+      if (toLocalDateKey(s.date) !== targetClosureKey) return false;
+      return !closedInvoiceNumbersSet.has(String(s.invoiceNumber).trim().toUpperCase());
+    });
+  }, [myAllSales, targetClosureKey, closedInvoiceNumbersSet]);
+
+  const hasClosedSelectedDate = useMemo(() => {
+    if (!closedDateKeys.has(targetClosureKey)) return false;
+    // Si de nouvelles factures (ou des factures d'aujourd'hui) ne sont pas encore incluses dans un bilan,
+    // autoriser la clôture de la journée en cours !
+    if (targetClosureKey === todayKey && hasUnclosedInvoicesOnSelectedDate) return false;
+    return true;
+  }, [closedDateKeys, targetClosureKey, todayKey, hasUnclosedInvoicesOnSelectedDate]);
 
   // Statistiques de la période sélectionnée
   const stats = useMemo(() => {
     const grossTotal = filteredSales.reduce((s, v) => s + (v.itemsTotal || v.total), 0);
     const totalDiscounts = filteredSales.reduce((s, v) => s + (v.discount || 0), 0);
     const netRevenue = grossTotal - totalDiscounts;
-    
-    const cashSales = filteredSales.filter(s => s.paymentMethod === 'Espèces').reduce((s, v) => s + (v.cashPaid || v.total), 0);
-    const mixedSales = filteredSales.filter(s => s.paymentMethod === 'Mixte').reduce((s, v) => s + (v.cashPaid || 0), 0);
-    const cardSales = filteredSales.filter(s => s.paymentMethod === 'Carte').reduce((s, v) => s + v.total, 0);
-    const accountSales = filteredSales.filter(s => s.paymentMethod === 'Compte Client').reduce((s, v) => s + v.total, 0);
-    // Part des factures réglée avec un dépôt client : comptée dans le total des ventes (non déduite)
-    const totalDepositUsed = filteredSales.reduce((sum, s) => sum + getSaleDepositUsed(s), 0);
-    const totalCashIn = cashSales + mixedSales + totalDepositUsed; // total des ventes encaissées (espèces + dépôts utilisés)
+
+    const normalizePayMethod = (m) =>
+      String(m || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+    let cashSalesOnly = 0;
+    let bankSalesOnly = 0;
+    let electronicSalesOnly = 0;
+    let totalDepositUsed = 0;
+
+    filteredSales.forEach((v) => {
+      const depUsed = getSaleDepositUsed(v);
+      totalDepositUsed += depUsed;
+
+      const rawPayments = (Array.isArray(v.payments) && v.payments.length > 0)
+        ? v.payments
+        : (Array.isArray(v.paymentHistory) && v.paymentHistory.length > 0 ? v.paymentHistory : []);
+
+      if (rawPayments.length > 0) {
+        rawPayments.forEach((p) => {
+          const amt = Number(p.amount || 0);
+          if (!(amt > 0)) return;
+          const m = normalizePayMethod(p.method);
+          if (m.includes('compte client') || m.includes('depot')) return;
+          if (m.includes('banque') || m.includes('virement') || m.includes('cheque') || m.includes('bank')) {
+            bankSalesOnly += amt;
+          } else if (
+            m.includes('electronique') ||
+            m.includes('carte') ||
+            m.includes('mobile') ||
+            m.includes('orange') ||
+            m.includes('mtn') ||
+            m.includes('momo') ||
+            m === 'om'
+          ) {
+            electronicSalesOnly += amt;
+          } else {
+            cashSalesOnly += amt;
+          }
+        });
+      } else {
+        // Repli si la facture n'a pas de détail dans sale_payments :
+        // utiliser amountPaid réel (et non v.cashPaid qui est absent dans Supabase)
+        const totalPaid =
+          v.amountPaid !== undefined && v.amountPaid !== null
+            ? Number(v.amountPaid)
+            : (v.paymentStatus === 'unpaid' ? 0 : Math.max(0, Number(v.total || 0) - Number(v.amountDue || 0)));
+        const nonDepPaid = Math.max(0, Math.round((totalPaid - depUsed) * 100) / 100);
+        if (nonDepPaid > 0) {
+          const m = normalizePayMethod(v.paymentMethod);
+          if (m.includes('banque') || m.includes('virement') || m.includes('cheque') || m.includes('bank')) {
+            bankSalesOnly += nonDepPaid;
+          } else if (
+            m.includes('electronique') ||
+            m.includes('carte') ||
+            m.includes('mobile') ||
+            m.includes('orange') ||
+            m.includes('mtn') ||
+            m.includes('momo') ||
+            m === 'om'
+          ) {
+            electronicSalesOnly += nonDepPaid;
+          } else if (!m.includes('compte client')) {
+            cashSalesOnly += nonDepPaid;
+          }
+        }
+      }
+    });
+
+    const totalPaidNonDeposit = Math.round((cashSalesOnly + bankSalesOnly + electronicSalesOnly) * 100) / 100;
+    const cardSales = Math.round((bankSalesOnly + electronicSalesOnly) * 100) / 100;
+    const accountSales = filteredSales.filter(s => s.paymentMethod === 'Compte Client').reduce((s, v) => s + Number(v.total || 0), 0);
+    // Recettes totales encaissées sur les factures de la période (y compris part dépôt affichée puis retranchée ci-dessous)
+    const totalCashIn = Math.round((totalPaidNonDeposit + totalDepositUsed) * 100) / 100;
 
     const { start: dayStart, end: dayEnd } = parseLocalDateBounds(targetClosureKey);
     const lastReportDate = myCashReports[0]?.date ? new Date(myCashReports[0].date) : null;
@@ -624,10 +706,12 @@ const FinancialReport = () => {
     }
     const totalRecoveries = recoveryReceipts.reduce((sum, r) => sum + r.amount, 0);
 
-    // Balance recalculée : fond + recettes espèces + recouvrements + dépôts - dépenses - versements - remboursements - dettes du jour non encaissées
-    // Les dépôts utilisés sur factures sont retranchés ici (et non dans le total des ventes) :
-    // l'argent correspondant est entré en caisse au moment du dépôt, pas à celui de la facture.
-    const calculatedBalanceWithRecoveries = effectiveInitialFund + totalCashIn + totalPeriodDeposits + totalInvoicePayments - totalDepositUsed - totalPeriodExpenses - totalPeriodVersements - totalPeriodRefunds - totalDebts;
+    // Balance recalculée : fond + recettes réellement encaissées sur ventes (hors dépôts & hors dettes non encaissées)
+    // + recouvrements + nouveaux dépôts - dépenses - versements - remboursements.
+    // Note : totalCashIn - totalDepositUsed === totalPaidNonDeposit (exclut déjà les dettes impayées).
+    const calculatedBalanceWithRecoveries = Math.round(
+      (effectiveInitialFund + totalPaidNonDeposit + totalPeriodDeposits + totalInvoicePayments - totalPeriodExpenses - totalPeriodVersements - totalPeriodRefunds) * 100
+    ) / 100;
 
     // Construction continue de la liste des factures : AUCUN numéro sauté, et chaque facture annulée est marquée "ANNULÉE"
     const sortedPeriodSalesAsc = [...filteredAllSales].sort(compareSalesBySeq);
@@ -780,9 +864,22 @@ const FinancialReport = () => {
     if (isClosing) return;
     setIsClosing(true);
     try {
-      const { closureIso } = parseLocalDateBounds(targetClosureKey);
+      // Si on clôture via une plage de factures personnalisée dont TOUTES les factures datent d'un jour antérieur,
+      // dater le bilan à ce jour antérieur (isBackdated = true) pour ne pas bloquer la clôture d'aujourd'hui !
+      let effectiveDateKey = targetClosureKey;
+      let effectiveIsBackdated = isBackdatedMode;
+      if (isCustomRangeMode && filteredAllSales.length > 0) {
+        const rangeDateKeys = filteredAllSales.map(s => toLocalDateKey(s.date)).filter(Boolean).sort();
+        const latestInRange = rangeDateKeys[rangeDateKeys.length - 1];
+        if (latestInRange && latestInRange < todayKey) {
+          effectiveDateKey = latestInRange;
+          effectiveIsBackdated = true;
+        }
+      }
+
+      const { closureIso } = parseLocalDateBounds(effectiveDateKey);
       const nowFormatted = new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-      const traceabilityNote = isBackdatedMode
+      const traceabilityNote = effectiveIsBackdated
         ? `Clôturé en différé le ${nowFormatted}${lateClosureReason?.trim() ? ` — Motif : ${lateClosureReason.trim()}` : ''}`
         : (isCustomRangeMode && stats.periodInvoiceRange)
           ? `Clôture sur plage personnalisée (${stats.periodInvoiceRange})`
@@ -796,7 +893,7 @@ const FinancialReport = () => {
         invoiceRange: stats.periodInvoiceRange,
         invoicesList: stats.closureInvoicesList,
         expensesList: stats.expensesList,
-        ...(isBackdatedMode
+        ...(effectiveIsBackdated
           ? { date: closureIso, isBackdated: true, notes: traceabilityNote }
           : traceabilityNote
             ? { notes: traceabilityNote }
@@ -807,11 +904,11 @@ const FinancialReport = () => {
       setStartInvoice('');
       setEndInvoice('');
 
-      if (isBackdatedMode) {
+      if (effectiveIsBackdated) {
         message.success(
-          `Arrêt de caisse du ${formatShortDateKeyFr(targetClosureKey)} clôturé avec succès ! Solde reporté : ${formatPrice(stats.calculatedBalance)}.`
+          `Arrêt de caisse du ${formatShortDateKeyFr(effectiveDateKey)} clôturé avec succès ! Solde reporté : ${formatPrice(stats.calculatedBalance)}.`
         );
-        const remaining = unclosedPastDays.filter(d => d.dateKey !== targetClosureKey);
+        const remaining = unclosedPastDays.filter(d => d.dateKey !== effectiveDateKey);
         setSelectedClosureDate(remaining.length > 0 ? remaining[0].dateKey : todayKey);
       } else {
         message.success('Arrêt de caisse clôturé avec succès !');
@@ -1008,7 +1105,7 @@ const FinancialReport = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
               <div className="space-y-2.5">
                 <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest flex items-center gap-2">
                   <CalendarOutlined style={{ fontSize: 12 }} className="text-primary" /> Date de l'arrêt de caisse
@@ -1028,13 +1125,16 @@ const FinancialReport = () => {
                 />
               </div>
 
-              <div className="space-y-2.5">
-                <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest flex items-center gap-2">
-                  <FileTextOutlined style={{ fontSize: 12 }} className="text-primary" /> {t('cash.invoiceRange')}
+              <div className="space-y-2.5 md:col-span-2 order-last p-3 rounded-xl border border-primary/20 bg-primary/[0.03]">
+                <label className="text-[0.7rem] font-semibold text-text-muted uppercase tracking-widest flex items-center gap-2">
+                  <FileTextOutlined style={{ fontSize: 13 }} className="text-primary" /> {t('cash.invoiceRange')}
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
                   <Select
-                    className="flex-1" width="100%" allowClear
+                    className="flex-1 min-w-[200px]" width="100%" allowClear showSearch size="large"
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={320}
+                    style={{ width: '100%', fontSize: 15, fontWeight: 700 }}
                     placeholder={t('cash.invoiceFrom')}
                     value={startInvoice || undefined}
                     onChange={v => {
@@ -1043,9 +1143,12 @@ const FinancialReport = () => {
                     }}
                     options={invoiceSelectOptions}
                   />
-                  <span className="text-text-muted text-[0.75rem]">{t('common.to').toLowerCase()}</span>
+                  <span className="text-text-muted text-[0.85rem] font-semibold">{t('common.to').toLowerCase()}</span>
                   <Select
-                    className="flex-1" width="100%" allowClear
+                    className="flex-1 min-w-[200px]" width="100%" allowClear showSearch size="large"
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={320}
+                    style={{ width: '100%', fontSize: 15, fontWeight: 700 }}
                     placeholder={t('cash.invoiceTo')}
                     value={endInvoice || undefined}
                     onChange={v => {
@@ -1061,7 +1164,7 @@ const FinancialReport = () => {
                 <label className="text-[0.65rem] font-semibold text-text-muted uppercase tracking-widest flex items-center gap-2">
                   <CalendarOutlined style={{ fontSize: 12 }} className="text-primary" /> {t('cash.presetPeriod')}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-3">
                   {[
                     { id: 'journalier', label: t('cash.today') },
                     { id: 'hebdomadaire', label: t('cash.week') },
@@ -1077,7 +1180,7 @@ const FinancialReport = () => {
                           setEndInvoice('');
                           if (p.id === 'journalier') setSelectedClosureDate(todayKey);
                         }}
-                        className={`px-2 py-2 rounded-xl text-[0.65rem] font-semibold uppercase tracking-widest transition-all ${isActivePreset ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'bg-black/5 dark:bg-white/5 text-text-muted hover:text-text-heading'}`}
+                        className={`px-3 py-3 rounded-xl text-[0.72rem] font-semibold uppercase tracking-wider whitespace-nowrap transition-all ${isActivePreset ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'bg-black/5 dark:bg-white/5 text-text-muted hover:text-text-heading'}`}
                       >
                         {p.label}
                       </button>

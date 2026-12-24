@@ -336,14 +336,14 @@ const ProductList = () => {
         <head>
           <title>Stock_${escapeHtml(cleanFileStore)}_${dateSlug}</title>
           <style>
-            @page { size: A4 portrait; margin: 8mm; }
+            @page { size: A4 portrait; margin: 0; }
             * { box-sizing: border-box; }
             body {
               font-family: Arial, Helvetica, sans-serif;
               color: #0f172a;
               background: #fff;
               margin: 0;
-              padding: 4px;
+              padding: 8mm;
               font-size: 9pt;
               -webkit-print-color-adjust: exact;
               print-color-adjust: exact;

@@ -533,9 +533,9 @@ const CustomerStatsPanel = () => {
     win.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8" />
       <title>Statistiques_Clients</title>
       <style>
-        @page { size: A4 landscape; margin: 8mm; }
+        @page { size: A4 landscape; margin: 0; }
         * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-        body { margin: 0; font-family: Arial, sans-serif; color: #000; font-size: 8pt; }
+        body { margin: 0; padding: 8mm; font-family: Arial, sans-serif; color: #000; font-size: 8pt; }
         .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 8px; }
         .company { font-size: 13pt; font-weight: 900; text-transform: uppercase; }
         .doc { font-size: 10.5pt; font-weight: 800; }

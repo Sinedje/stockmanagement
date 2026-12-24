@@ -438,4 +438,11 @@ body {
   display: flex;
 }
 
+/* Supprimer les en-têtes/pieds de page du navigateur (URL, date, 1/2) sur toutes les impressions */
+@media print {
+  @page {
+    margin: 0;
+  }
+}
+
 

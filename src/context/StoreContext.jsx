@@ -1480,14 +1480,20 @@ export const StoreProvider = ({ children }) => {
   }, [initialCashFund, isCashFundInitialized, cashInitializationDate, allSales, expenses, versements, currentUser, customerTransactions]);
 
   // Invoice sale: custom items + customer info + discount + optional account payment + initial partial payment + immediate delivery flag
-  const completeInvoiceSale = useCallback((paymentMethod, customItems, customerInfo = {}, discount = 0, accountPayment = 0, initialPayment = null, immediateDelivery = false) => {
+  const completeInvoiceSale = useCallback((paymentMethod, customItems, customerInfo = {}, discount = 0, accountPayment = 0, initialPayment = null, immediateDelivery = false, splitPayments = null) => {
     if (!customItems || customItems.length === 0) return null;
     const itemsTotal = customItems.reduce((s, i) => s + i.price * i.quantity, 0);
     const finalTotal = itemsTotal - discount;
 
+    const validSplits = Array.isArray(splitPayments)
+      ? splitPayments
+          .map(p => ({ method: p.method, amount: Math.round((Number(p.amount) || 0) * 100) / 100 }))
+          .filter(p => p.amount > 0 && p.method)
+      : [];
+
     // Determine effective payment method label
     let effectiveMethod = paymentMethod;
-    let cashPaid = finalTotal; // amount that physically enters the cash drawer
+    let cashPaid = finalTotal; // amount that physically enters the cash drawer / bank / electronic
     let accountUsed = accountPayment;
     if (accountPayment > 0) {
       const remaining = finalTotal - accountPayment;
@@ -1501,7 +1507,14 @@ export const StoreProvider = ({ children }) => {
       }
     }
 
-    if (initialPayment !== null) {
+    if (validSplits.length > 0) {
+      cashPaid = Math.round(validSplits.reduce((sum, p) => sum + p.amount, 0) * 100) / 100;
+      if (validSplits.length > 1 || accountUsed > 0) {
+        effectiveMethod = 'Mixte';
+      } else {
+        effectiveMethod = validSplits[0].method;
+      }
+    } else if (initialPayment !== null) {
       cashPaid = initialPayment; // Override with the partial amount actually paid
       if (accountUsed === 0 && initialPayment < finalTotal) {
         effectiveMethod = paymentMethod; // e.g. Espèces, but partial
@@ -1546,7 +1559,18 @@ export const StoreProvider = ({ children }) => {
         reference: `PMT-${invoiceNumber}-ACT`
       });
     }
-    if (cashPaid > 0) {
+    if (validSplits.length > 0) {
+      validSplits.forEach((sp, idx) => {
+        paymentHistory.push({
+          id: Date.now() + 2 + idx,
+          date: new Date().toISOString(),
+          amount: sp.amount,
+          method: sp.method,
+          cashier: currentUser?.name || 'Inconnu',
+          reference: `PMT-${invoiceNumber}-${idx + 1}`
+        });
+      });
+    } else if (cashPaid > 0) {
       paymentHistory.push({
         id: Date.now() + 2,
         date: new Date().toISOString(),

@@ -663,9 +663,9 @@ const SalesHistoryExportModal = ({
           <meta charset="utf-8" />
           <title>Historique_Ventes_${startDate || 'tout'}_${endDate || 'tout'}</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm; }
+            @page { size: A4 landscape; margin: 0; }
             * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-            body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; font-size: 8pt; }
+            body { margin: 0; padding: 8mm; font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; font-size: 8pt; }
             .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 8px; }
             .company { font-size: 13pt; font-weight: 900; text-transform: uppercase; }
             .doc-title { font-size: 10.5pt; font-weight: 800; margin-top: 2px; }

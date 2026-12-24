@@ -527,7 +527,7 @@ const BusinessAnalyticsPanel = () => {
     }
 
     win.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
-      <style>@page{size:A4 landscape;margin:9mm;}body{font-family:Arial,sans-serif;font-size:8.5pt;color:#000;margin:0;}
+      <style>@page{size:A4 landscape;margin:0;}body{font-family:Arial,sans-serif;font-size:8.5pt;color:#000;margin:0;padding:9mm;}
       .h{border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px;display:flex;justify-content:space-between;}
       table{width:100%;border-collapse:collapse;}th,td{border:1px solid #000;padding:4px 6px;}
       thead th{background:#e2e8f0;font-weight:900;text-transform:uppercase;font-size:7.5pt;}

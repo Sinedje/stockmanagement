@@ -477,9 +477,9 @@ const StockValuationExportModal = ({ open, onClose }) => {
             <meta charset="utf-8" />
             <title>Valorisation_Stock_${dateSlug}</title>
             <style>
-              @page { size: A4 portrait; margin: 10mm; }
+              @page { size: A4 portrait; margin: 0; }
               * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-              body { margin: 0; font-family: Arial, Calibri, sans-serif; color: #000; background: #fff; font-size: 10pt; }
+              body { margin: 0; padding: 10mm; font-family: Arial, Calibri, sans-serif; color: #000; background: #fff; font-size: 10pt; }
               .company-head { font-size: 9pt; font-weight: 700; margin-bottom: 4px; text-transform: uppercase; }
               table { width: 100%; border-collapse: collapse; border: 2px solid #000; }
               th, td { border: 1px solid #000; padding: 5px 7px; font-weight: 700; color: #000; background: #fff; vertical-align: middle; }
