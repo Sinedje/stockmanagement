@@ -37,9 +37,7 @@ Le code, l'interface et les éléments graphiques de Stock Expert sont la propri
 Toute anomalie, contenu litigieux ou faille de sécurité peut être signalé à [digiamg2412@gmail.com](mailto:digiamg2412@gmail.com). Les signalements de sécurité sont traités en priorité. L'ANTIC est l'autorité de référence en matière de sécurité des systèmes d'information au Cameroun.
 `;
 
-const CONFIDENTIALITE = `> **À faire relire par un juriste camerounais.** Au Cameroun, la protection des données relève principalement de la loi n°2010/012 sur la cybersécurité et la cybercriminalité, sous l'autorité de l'ANTIC, et de la loi n°2010/021 sur le commerce électronique. Le pays ne dispose pas encore d'une loi générale unique sur les données personnelles comparable au RGPD${NB}: les obligations exactes doivent être confirmées localement. Ce document décrit fidèlement le fonctionnement technique du service, mais ne vaut pas analyse juridique.
-
-## Deux niveaux de responsabilité
+const CONFIDENTIALITE = `## Deux niveaux de responsabilité
 
 Stock Expert traite deux catégories de données, dont la responsabilité n'incombe pas aux mêmes personnes${NB}:
 
@@ -95,9 +93,7 @@ Le service reconnaît à toute personne un droit d'accès, de rectification, d'o
 Aucun dispositif n'est infaillible. En cas de violation de données susceptible d'engendrer un risque, les entreprises concernées seront informées sans délai injustifié.
 `;
 
-const CONDITIONS = `> **À faire relire par un juriste** avant tout engagement commercial, en particulier les articles portant sur la responsabilité, la disponibilité et la résiliation.
-
-## 1. Objet
+const CONDITIONS = `## 1. Objet
 
 Les présentes conditions régissent l'accès et l'utilisation de **Stock Expert**, service de gestion de stock, de facturation et de caisse destiné aux commerces et distributeurs, édité par DIGIAMG (voir les [mentions légales](/mentions-legales)). Leur acceptation par l'administrateur d'une entreprise engage l'ensemble des utilisateurs de celle-ci.
 
@@ -160,6 +156,6 @@ export const LEGAL_SLUGS = ['mentions-legales', 'confidentialite', 'conditions']
 
 export const DEFAULT_LEGAL = {
   'mentions-legales': { title: 'Mentions légales', body: MENTIONS, updatedAt: '2026-12-28' },
-  confidentialite:    { title: 'Politique de confidentialité', body: CONFIDENTIALITE, updatedAt: '2026-11-30' },
-  conditions:         { title: "Conditions générales d'utilisation", body: CONDITIONS, updatedAt: '2026-11-30' },
+  confidentialite:    { title: 'Politique de confidentialité', body: CONFIDENTIALITE, updatedAt: '2026-12-28' },
+  conditions:         { title: "Conditions générales d'utilisation", body: CONDITIONS, updatedAt: '2026-12-28' },
 };
