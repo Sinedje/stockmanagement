@@ -26,7 +26,7 @@ Le service **Stock Expert** est édité par **[DIGIAMG](https://digiamg.netlify.
 Le service repose sur deux hébergeurs${NB}:
 
 - **Netlify, Inc.**, 101 2nd Street, San Francisco, CA 94105, États-Unis, pour l'application (pages et fichiers servis au navigateur)${NB};
-- **Supabase Pte. Ltd.**, 65 Chulia Street #38-02/03, OCBC Centre, Singapour 049513, pour la base de données, les comptes et l'authentification. Son infrastructure s'appuie sur Amazon Web Services${NB}; région d'hébergement${NB}: *à compléter*.
+- **Supabase Pte. Ltd.**, 65 Chulia Street #38-02/03, OCBC Centre, Singapour 049513, pour la base de données, les comptes et l'authentification. Son infrastructure s'appuie sur Amazon Web Services${NB}; région d'hébergement${NB}: Irlande (Union européenne).
 
 ## Propriété intellectuelle
 
@@ -63,7 +63,7 @@ Le service ne dépose **aucun cookie publicitaire** et n'utilise aucun traceur d
 
 ## Lieu d'hébergement
 
-Les données sont stockées par **Supabase Pte. Ltd.** sur l'infrastructure d'Amazon Web Services, **hors du Cameroun** (région${NB}: *à compléter*). L'application elle-même est servie par Netlify, Inc. Le détail des hébergeurs figure dans les [mentions légales](/mentions-legales).
+Les données sont stockées par **Supabase Pte. Ltd.** sur l'infrastructure d'Amazon Web Services, **hors du Cameroun** (région${NB}: Irlande, Union européenne). L'application elle-même est servie par Netlify, Inc. Le détail des hébergeurs figure dans les [mentions légales](/mentions-legales).
 
 ## Cloisonnement entre entreprises
 
@@ -75,8 +75,8 @@ L'administrateur de la plateforme peut consulter la liste des entreprises, leurs
 
 ## Conservation
 
-- Données d'une entreprise : conservées tant que le compte est actif, puis *à compléter* après sa résiliation
-- Journal d'audit : *à compléter*, pour permettre l'examen d'un incident
+- Données d'une entreprise : conservées tant que le compte est actif, puis supprimées définitivement au plus tard 72 heures après sa résiliation
+- Journal d'audit : conservé un an après la résiliation, pour permettre l'examen d'un incident
 - Sauvegardes : *à compléter*
 
 ## Vos droits
@@ -134,7 +134,7 @@ L'éditeur peut suspendre l'accès d'une entreprise en cas de manquement aux pr�
 
 ## 8. Résiliation
 
-L'entreprise peut résilier à tout moment. Elle dispose alors de *à compléter* pour exporter ses données, à l'issue de laquelle celles-ci sont supprimées définitivement, y compris des sauvegardes selon leur cycle de rotation.
+L'entreprise peut résilier à tout moment. Ses données sont alors supprimées définitivement au plus tard 72 heures après la résiliation, y compris des sauvegardes selon leur cycle de rotation${NB}: il lui appartient de les exporter avant de résilier.
 
 ## 9. Responsabilité
 
