@@ -16,7 +16,7 @@ const MENTIONS = `## Éditeur du service
 
 Le service **Stock Expert** est édité par **DIGIAMG**, agence de marketing numérique et de création${NB}:
 
-- Dénomination : **DIGIAMG** (en cours d'immatriculation)
+- Dénomination : **DIGIAMG**
 - Adresse : Odza, Yaoundé, Cameroun
 - Responsable de la publication : Silvère Amougou
 - Contact : [digiamg2412@gmail.com](mailto:digiamg2412@gmail.com) — [+237 621 166 263](tel:+237621166263)
@@ -160,7 +160,7 @@ Les présentes conditions sont régies par le droit camerounais. Les relations c
 export const LEGAL_SLUGS = ['mentions-legales', 'confidentialite', 'conditions'];
 
 export const DEFAULT_LEGAL = {
-  'mentions-legales': { title: 'Mentions légales', body: MENTIONS, updatedAt: '2026-11-30' },
+  'mentions-legales': { title: 'Mentions légales', body: MENTIONS, updatedAt: '2026-12-28' },
   confidentialite:    { title: 'Politique de confidentialité', body: CONFIDENTIALITE, updatedAt: '2026-11-30' },
   conditions:         { title: "Conditions générales d'utilisation", body: CONDITIONS, updatedAt: '2026-11-30' },
 };
