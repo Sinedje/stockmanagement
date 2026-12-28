@@ -28,6 +28,12 @@ const billingOptions = (t) => [
   { value: 'cancelled', label: t('s.resilie') },
 ];
 
+// Délai promis par les CGU (art. 8) : la tâche quotidienne purge_expired_data
+// (migration 0029) supprime l'entreprise 30 jours après sa résiliation.
+const PURGE_DELAY_DAYS = 30;
+const addDays = (iso, days) => new Date(new Date(iso).getTime() + days * 86400000);
+const formatDay = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+
 const roleOptions = (t) => [
   { value: 'ceo', label: t('role.ceo') },
   { value: 'manager', label: t('role.manager') },
@@ -53,6 +59,8 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
   });
 
   const [info, setInfo] = useState({ ...company });
+  // Dernière version enregistrée : la date de résiliation est posée par la base.
+  const [saved, setSaved] = useState(company);
   const [features, setFeatures] = useState(company.features || {});
   const [members, setMembers] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -100,7 +108,7 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
   const saveInfo = async () => {
     setSaving(true);
     try {
-      await updateCompany(company.id, {
+      const updated = await updateCompany(company.id, {
         name: info.name, activity: info.activity, phones: info.phones,
         ncc: info.ncc, rccm: info.rccm, language: info.language,
         max_stores: info.max_stores ? Number(info.max_stores) : null,
@@ -111,6 +119,7 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
         renewal_date: info.renewal_date || null,
         monthly_amount: info.monthly_amount ? Number(info.monthly_amount) : null,
       });
+      if (updated) setSaved(updated);
       await trace('company.updated', company.name);
       message.success(t('s.entreprise_mise_a_jour'));
       onChanged?.();
@@ -254,6 +263,17 @@ const CompanyDetail = ({ company, onBack, onChanged }) => {
               <Input label={t('s.montant_mensuel')} type="number" value={info.monthly_amount ?? ''}
                      onChange={e => setInfo(i => ({ ...i, monthly_amount: e.target.value }))} placeholder="0" />
             </div>
+            {info.billing_status === 'cancelled' && (
+              <p className="text-[0.8rem] text-amber-600 dark:text-amber-400">
+                <WarningOutlined className="mr-1.5" />
+                {saved.billing_status === 'cancelled' && saved.cancelled_at
+                  ? t('s.resiliee_le_suppression_le', {
+                      date: formatDay(saved.cancelled_at),
+                      purge: formatDay(addDays(saved.cancelled_at, PURGE_DELAY_DAYS)),
+                    })
+                  : t('s.resiliation_suppression_dans_30_jours')}
+              </p>
+            )}
             <Input label={t('s.notes_internes')} value={info.notes || ''}
                    onChange={e => setInfo(i => ({ ...i, notes: e.target.value }))}
                    hint={t('s.visible_du_superadmin_uniquement')} />
