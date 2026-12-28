@@ -75,7 +75,7 @@ L'administrateur de la plateforme peut consulter la liste des entreprises, leurs
 
 ## Conservation
 
-- Données d'une entreprise : conservées tant que le compte est actif, puis supprimées définitivement au plus tard 72 heures après sa résiliation
+- Données d'une entreprise : conservées tant que le compte est actif, puis supprimées définitivement 30 jours après sa résiliation
 - Journal d'audit : conservé un an après la résiliation, pour permettre l'examen d'un incident
 - Sauvegardes : *à compléter*
 
@@ -134,7 +134,7 @@ L'éditeur peut suspendre l'accès d'une entreprise en cas de manquement aux pr�
 
 ## 8. Résiliation
 
-L'entreprise peut résilier à tout moment. Ses données sont alors supprimées définitivement au plus tard 72 heures après la résiliation, y compris des sauvegardes selon leur cycle de rotation${NB}: il lui appartient de les exporter avant de résilier.
+L'entreprise peut résilier à tout moment. Elle dispose alors de 30 jours pour exporter ses données, à l'issue desquels celles-ci sont supprimées définitivement, y compris des sauvegardes selon leur cycle de rotation.
 
 ## 9. Responsabilité
 
