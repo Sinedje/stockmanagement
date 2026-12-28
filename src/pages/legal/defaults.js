@@ -14,11 +14,10 @@ const NB = ' ';
 
 const MENTIONS = `## Éditeur du service
 
-Le service **Stock Expert** est édité par **DIGIAMG**, agence de marketing numérique et de création${NB}:
+Le service **Stock Expert** est édité par **[DIGIAMG](https://digiamg.netlify.app)**, agence de marketing numérique et de création${NB}:
 
 - Dénomination : **DIGIAMG**
 - Adresse : Odza, Yaoundé, Cameroun
-- Responsable de la publication : Silvère Amougou
 - Contact : [digiamg2412@gmail.com](mailto:digiamg2412@gmail.com) — [+237 621 166 263](tel:+237621166263)
 - Site : [digiamg.netlify.app](https://digiamg.netlify.app)
 
