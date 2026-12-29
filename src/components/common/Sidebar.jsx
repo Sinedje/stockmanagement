@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useStores, useTheme, useCompanyBranding } from '../../hooks';
 import { useT } from '../../i18n/I18nContext';
 import { useNavigate } from 'react-router-dom';
+import { rememberCompanyBeforeLogout } from '../../utils/loginRedirect';
 import { Tooltip } from 'antd';
 import {
   LogoutOutlined, AppstoreOutlined, RightOutlined, DownOutlined, EnvironmentOutlined,
@@ -158,7 +159,11 @@ const Sidebar = ({ items, activeItem, onItemClick, isOpen = false, onClose }) =>
   const isGroupExpanded = (id) => overrides[id] ?? true;
   const toggleGroup = (id) => setOverrides(prev => ({ ...prev, [id]: !isGroupExpanded(id) }));
 
-  const handleLogout = () => { logout(); navigate('/login'); };
+  const handleLogout = async () => {
+    const target = rememberCompanyBeforeLogout(currentUser, branding?.link || branding?.slug);
+    await logout();
+    navigate(target, { replace: true });
+  };
   const handleItemClick = (id) => { onItemClick(id); onClose?.(); };
 
   const initials = currentUser?.name?.split(' ').map(n => n[0]).join('').slice(0, 2) || '?';

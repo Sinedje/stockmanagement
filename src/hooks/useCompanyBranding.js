@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
+import { getSavedCompanyLoginSlug, isInternalEmployeeEmail, saveCompanyLoginSlug } from '../utils/loginRedirect';
 
 /**
  * Identité affichée dans la barre latérale.
@@ -26,15 +27,24 @@ export const useCompanyBranding = () => {
     let cancelled = false;
     supabase
       .from('companies')
-      .select('name, logo_url, features')
+      .select('name, logo_url, features, slug, link')
       .eq('id', companyId)
       .single()
-      .then(({ data }) => { if (!cancelled) setCompany(data || null); });
+      .then(({ data }) => {
+        if (!cancelled) {
+          setCompany(data || null);
+          // Pour les employés déjà connectés avant ce correctif, mémoriser le lien
+          // actif de leur entreprise afin que la déconnexion y ramène directement.
+          if (data && isInternalEmployeeEmail(currentUser?.email) && !getSavedCompanyLoginSlug()) {
+            saveCompanyLoginSlug(data.link || data.slug);
+          }
+        }
+      });
     return () => { cancelled = true; };
-  }, [companyId]);
+  }, [companyId, currentUser?.email]);
 
   if (currentUser?.role === 'superadmin') {
-    return { name: 'STOCK EXPERT', tagline: 'PLATEFORME', logoUrl: null, features: {} };
+    return { name: 'STOCK EXPERT', tagline: 'PLATEFORME', logoUrl: null, features: {}, slug: null, link: null };
   }
 
   return {
@@ -42,6 +52,8 @@ export const useCompanyBranding = () => {
     tagline: 'STOCK EXPERT',
     logoUrl: company?.logo_url || null,
     features: company?.features || {},
+    slug: company?.slug || null,
+    link: company?.link || null,
   };
 };
 
