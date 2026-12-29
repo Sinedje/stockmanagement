@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import AuthLayout from '../components/layouts/AuthLayout';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { internalEmail } from '../services/memberService';
+import { saveCompanyLoginSlug } from '../utils/loginRedirect';
 
 /**
  * Écran de connexion.
@@ -45,6 +46,13 @@ const Login = ({ company = null }) => {
         : identifier.trim();
       const result = await login(credential, password);
       if (result.success) {
+        // Mémoriser le lien de l'entreprise si la connexion s'est faite depuis /<slug>,
+        // ou le réinitialiser si la connexion s'est faite depuis /login.
+        if (company) {
+          saveCompanyLoginSlug(company.link || company.slug);
+        } else {
+          saveCompanyLoginSlug(null);
+        }
         navigate('/', { replace: true });
       } else {
         // Message volontairement identique quel que soit le champ fautif :

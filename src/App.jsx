@@ -16,6 +16,7 @@ import PlatformSetup from './pages/PlatformSetup';
 import ResetPassword from './pages/ResetPassword';
 import LegalPage from './pages/legal/LegalPage';
 import { DEFAULT_SECTION } from './routes/sections';
+import { getSavedCompanyLoginSlug, getSavedLoginPath, saveCompanyLoginSlug } from './utils/loginRedirect';
 
 // ── Protected Route — uses AuthContext ────────────────────────
 const ProtectedRoute = ({ children }) => {
@@ -29,7 +30,7 @@ const ProtectedRoute = ({ children }) => {
     );
   }
 
-  if (!currentUser) return <Navigate to="/login" replace />;
+  if (!currentUser) return <Navigate to={getSavedLoginPath()} replace />;
 
   return children;
 };
@@ -50,7 +51,13 @@ const SectionOrCompanyLogin = () => {
   React.useEffect(() => {
     let cancelled = false;
     if (currentUser) { setCompany(null); return; }
-    fetchCompanyBySlug(section).then((c) => { if (!cancelled) setCompany(c); });
+    fetchCompanyBySlug(section).then((c) => {
+      if (cancelled) return;
+      if (!c && String(section || '').trim().toLowerCase() === getSavedCompanyLoginSlug()) {
+        saveCompanyLoginSlug(null);
+      }
+      setCompany(c);
+    });
     return () => { cancelled = true; };
   }, [section, currentUser]);
 
@@ -87,7 +94,7 @@ const RoleDashboard = () => {
     case 'accountant':  return <AccountantDashboard />;
     case 'storekeeper': return <StorekeeperDashboard />;
     case 'cashier':     return <CashierPOS />;
-    default:            return <Navigate to="/login" replace />;
+    default:            return <Navigate to={getSavedLoginPath()} replace />;
   }
 };
 
@@ -97,7 +104,7 @@ const AppRoutes = () => {
 
   if (authLoading) return null;
 
-  const home = currentUser ? `/${DEFAULT_SECTION[currentUser.role] || 'dashboard'}` : '/login';
+  const home = currentUser ? `/${DEFAULT_SECTION[currentUser.role] || 'dashboard'}` : getSavedLoginPath();
 
   return (
     <Routes>

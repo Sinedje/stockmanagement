@@ -9,6 +9,7 @@ import { useStore } from '../../context/StoreContext';
 import { LogoutOutlined, MenuOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import NotificationBell from '../../notifications/NotificationBell';
+import { rememberCompanyBeforeLogout } from '../../utils/loginRedirect';
 
 const DashboardLayout = ({
   children,
@@ -24,7 +25,7 @@ const DashboardLayout = ({
   const { currentUser, logout } = useAuth();
   const storeCtx = useStore();
   const { syncAllData, lastSyncedAt, isSyncing } = storeCtx || {};
-  const { features } = useCompanyBranding();
+  const { features, link: companyLink, slug: companySlug } = useCompanyBranding();
 
   // Un module coupé pour cette entreprise retire ses entrées du menu. Les
   // données restent en base : réactiver le module les rend simplement visibles.
@@ -40,9 +41,10 @@ const DashboardLayout = ({
   const navigate = useNavigate();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
+  const handleLogout = async () => {
+    const target = rememberCompanyBeforeLogout(currentUser, companyLink || companySlug);
+    await logout();
+    navigate(target, { replace: true });
   };
 
   const initials = currentUser?.name?.split(' ').map(n => n[0]).join('').slice(0, 2) || '?';

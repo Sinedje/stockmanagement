@@ -4,6 +4,7 @@ import { useOfflineQueue } from './useOfflineQueue';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
 import { cacheAge } from './cache';
+import { rememberCompanyBeforeLogout } from '../utils/loginRedirect';
 
 /**
  * Bandeau d'état de la file.
@@ -16,7 +17,7 @@ import { cacheAge } from './cache';
 const OfflineBanner = () => {
   const { pending, flushing, online, flush } = useOfflineQueue();
   const { usingCachedData, sessionExpired, isSyncing, syncAllData } = useStore();
-  const { logout } = useAuth();
+  const { logout, currentUser } = useAuth();
   const [savedAt, setSavedAt] = React.useState(null);
 
   React.useEffect(() => {
@@ -66,7 +67,10 @@ const OfflineBanner = () => {
       {sessionExpired && online && (
         <button
           type="button"
-          onClick={() => logout()}
+          onClick={() => {
+            rememberCompanyBeforeLogout(currentUser);
+            logout();
+          }}
           className="ml-auto px-3 py-1 rounded-lg bg-red-600 text-white text-[0.76rem] font-bold hover:bg-red-700 transition-colors"
         >
           Se reconnecter
