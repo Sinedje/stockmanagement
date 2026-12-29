@@ -51,7 +51,11 @@ export const getSavedLoginPath = () => {
  * (couvre aussi les sessions déjà ouvertes avant cette mise à jour).
  */
 export const rememberCompanyBeforeLogout = (user, companyLinkOrSlug = '') => {
-  if (!user || user.role === 'superadmin') return '/login';
+  if (!user) return getSavedLoginPath();
+  if (user.role === 'superadmin') {
+    saveCompanyLoginSlug(null);
+    return '/login';
+  }
   const saved = getSavedCompanyLoginSlug();
   if (saved) return `/${saved}`;
 

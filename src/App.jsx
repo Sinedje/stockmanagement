@@ -46,22 +46,32 @@ const ProtectedRoute = ({ children }) => {
 const SectionOrCompanyLogin = () => {
   const { currentUser, authLoading } = useAuth();
   const { section } = useParams();
-  const [company, setCompany] = React.useState(undefined); // undefined = en cours
+  const normalizedSection = String(section || '').trim().toLowerCase();
+  const [companyState, setCompanyState] = React.useState({ section: null, data: undefined });
 
   React.useEffect(() => {
     let cancelled = false;
-    if (currentUser) { setCompany(null); return; }
+    if (currentUser) {
+      setCompanyState({ section: normalizedSection, data: null });
+      return;
+    }
     fetchCompanyBySlug(section).then((c) => {
       if (cancelled) return;
-      if (!c && String(section || '').trim().toLowerCase() === getSavedCompanyLoginSlug()) {
+      if (!c && normalizedSection === getSavedCompanyLoginSlug()) {
         saveCompanyLoginSlug(null);
       }
-      setCompany(c);
+      setCompanyState({ section: normalizedSection, data: c || null });
     });
     return () => { cancelled = true; };
-  }, [section, currentUser]);
+  }, [section, normalizedSection, currentUser]);
 
-  if (authLoading || (!currentUser && company === undefined)) {
+  const isLoaded = companyState.section === normalizedSection;
+  const company = isLoaded ? companyState.data : undefined;
+  const savedSlug = getSavedCompanyLoginSlug();
+
+  if (currentUser) return <ProtectedRoute><RoleDashboard /></ProtectedRoute>;
+
+  if (authLoading || company === undefined) {
     return (
       <div className="flex items-center justify-center h-screen bg-bg-secondary">
         <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
@@ -69,13 +79,18 @@ const SectionOrCompanyLogin = () => {
     );
   }
 
-  if (currentUser) return <ProtectedRoute><RoleDashboard /></ProtectedRoute>;
   // Ancien lien (renommé par le superadmin) : on bascule sur l'actuel, pour
   // que l'employé prenne l'habitude de la bonne adresse.
-  if (company?.link && company.link !== String(section).trim().toLowerCase()) {
+  if (company?.link && company.link !== normalizedSection) {
     return <Navigate to={`/${company.link}`} replace />;
   }
   if (company) return <Login company={company} />;
+
+  // Déconnecté sur une section applicative (ex. /invoice après déconnexion) :
+  // renvoyer vers le lien de connexion de l'entreprise mémorisé.
+  if (savedSlug && savedSlug !== normalizedSection) {
+    return <Navigate to={`/${savedSlug}`} replace />;
+  }
   return <Navigate to="/login" replace />;
 };
 
