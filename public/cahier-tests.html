@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Stock Expert — Cahier de Recette & Plan de Tests</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap');
+
+    @page {
+      size: A4;
+      margin: 14mm 12mm 14mm 12mm;
+      @bottom-right {
+        content: counter(page) "/" counter(pages);
+        font-family: 'Inter', sans-serif;
+        font-size: 8pt;
+        color: #64748b;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      line-height: 1.45;
+      font-size: 9.5pt;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .page {
+      page-break-after: always;
+      position: relative;
+    }
+
+    .page:last-child {
+      page-break-after: auto;
+    }
+
+    /* HEADER & COVER */
+    .cover-container {
+      padding: 30px 20px 20px 20px;
+      border: 2px solid #0f766e;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 60%, #f8fafc 100%);
+      margin-bottom: 24px;
+    }
+
+    .badge-primary {
+      display: inline-block;
+      background: #0f766e;
+      color: #ffffff;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 10px;
+    }
+
+    .title {
+      font-size: 23pt;
+      font-weight: 800;
+      color: #0f172a;
+      line-height: 1.15;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 11pt;
+      color: #475569;
+      font-weight: 500;
+      margin-bottom: 16px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      padding-top: 14px;
+      border-top: 1px solid #cbd5e1;
+    }
+
+    .meta-item {
+      background: #ffffff;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+    }
+
+    .meta-label {
+      font-size: 7pt;
+      color: #64748b;
+      text-transform: uppercase;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+
+    .meta-val {
+      font-size: 9pt;
+      font-weight: 700;
+      color: #0f172a;
+      margin-top: 2px;
+    }
+
+    /* SUMMARY MATRIX */
+    .section-title {
+      font-size: 12pt;
+      font-weight: 800;
+      color: #0f172a;
+      border-left: 4px solid #0f766e;
+      padding-left: 8px;
+      margin: 18px 0 10px 0;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14px;
+      font-size: 8.5pt;
+    }
+
+    th {
+      background: #f1f5f9;
+      color: #334155;
+      font-weight: 700;
+      text-align: left;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 8pt;
+      text-transform: uppercase;
+    }
+
+    td {
+      padding: 6px 8px;
+      border: 1px solid #e2e8f0;
+      vertical-align: top;
+    }
+
+    tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+
+    /* TEST SERIES CARD */
+    .series-block {
+      margin-bottom: 14px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      overflow: hidden;
+      page-break-inside: avoid;
+    }
+
+    .series-header {
+      background: #f8fafc;
+      padding: 8px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .series-num {
+      background: #0f766e;
+      color: white;
+      font-size: 8pt;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      margin-right: 8px;
+    }
+
+    .series-title-text {
+      font-size: 10pt;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    .series-role {
+      font-size: 7.5pt;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+      background: #e2e8f0;
+      color: #475569;
+    }
+
+    .role-admin { background: #fef3c7; color: #92400e; }
+    .role-manager { background: #e0e7ff; color: #3730a3; }
+    .role-cashier { background: #dcfce7; color: #166534; }
+    .role-store { background: #ffedd5; color: #9a3412; }
+
+    .test-list {
+      list-style: none;
+      padding: 0;
+    }
+
+    .test-item {
+      padding: 8px 12px;
+      border-bottom: 1px solid #f1f5f9;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .test-item:last-child {
+      border-bottom: none;
+    }
+
+    .checkbox-box {
+      width: 14px;
+      height: 14px;
+      border: 1.5px solid #64748b;
+      border-radius: 3px;
+      margin-top: 2px;
+      flex-shrink: 0;
+      background: #ffffff;
+    }
+
+    .test-content {
+      flex: 1;
+    }
+
+    .test-title {
+      font-weight: 700;
+      font-size: 9pt;
+      color: #1e293b;
+      margin-bottom: 2px;
+    }
+
+    .test-desc {
+      font-size: 8pt;
+      color: #475569;
+      margin-bottom: 3px;
+    }
+
+    .test-expected {
+      font-size: 8pt;
+      color: #0f766e;
+      font-weight: 600;
+      background: #f0fdfa;
+      padding: 3px 6px;
+      border-radius: 4px;
+      border-left: 2px solid #0f766e;
+      display: inline-block;
+      margin-top: 2px;
+    }
+
+    .status-col {
+      width: 90px;
+      text-align: center;
+      flex-shrink: 0;
+    }
+
+    .status-placeholder {
+      font-size: 7.5pt;
+      border: 1px dashed #cbd5e1;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #94a3b8;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* FOOTER SIGNATURES */
+    .sign-section {
+      margin-top: 20px;
+      page-break-inside: avoid;
+    }
+
+    .sign-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 10px;
+    }
+
+    .sign-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 10px;
+      min-height: 80px;
+      background: #f8fafc;
+    }
+
+    .sign-label {
+      font-size: 8pt;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 35px;
+    }
+
+    .sign-sub {
+      font-size: 7pt;
+      color: #94a3b8;
+      border-top: 1px dotted #cbd5e1;
+      padding-top: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== PAGE 1 ==================== -->
+  <div class="page">
+    <div class="cover-container">
+      <span class="badge-primary">Assurance Qualité & Conformité Métier</span>
+      <h1 class="title">Stock Expert — Cahier de Recette</h1>
+      <p class="subtitle">Plan de validation exhaustif des flux multi-magasins, gestion des prix, stocks, ventes et livraisons</p>
+      
+      <div class="meta-grid">
+        <div class="meta-item">
+          <div class="meta-label">Application</div>
+          <div class="meta-val">Stock Expert v1.0</div>
+        </div>
+        <div class="meta-item">
+          <div class="meta-label">Environnement</div>
+          <div class="meta-val">Local (Port 5173) / Supabase</div>
+        </div>
+        <div class="meta-item">
+          <div class="meta-label">Périmètre</div>
+          <div class="meta-val">10 Séries / 35 Tests</div>
+        </div>
+        <div class="meta-item">
+          <div class="meta-label">Date d'édition</div>
+          <div class="meta-val">Novembre 2026</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <span>Matrice synthétique de couverture des rôles</span>
+      <span style="font-size: 8pt; font-weight: normal; color: #64748b;">Rôles & Responsabilités</span>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 18%;">Rôle Utilisateur</th>
+          <th style="width: 25%;">Pages Principales</th>
+          <th style="width: 32%;">Missions & Fonctions à Recetter</th>
+          <th style="width: 25%;">Points de Vigilance</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong style="color: #92400e;">PDG / CEO / Admin</strong></td>
+          <td>Dashboard CEO, Stratégie, Paramètres</td>
+          <td>Vue globale consolidée, surveillance des marges, gestion des comptes</td>
+          <td>Isolation multi-entreprises, exactitude du CA global</td>
+        </tr>
+        <tr>
+          <td><strong style="color: #3730a3;">Manager</strong></td>
+          <td>Gestion Produits, Réceptions, Transferts</td>
+          <td>Création catalogue, changement groupé des prix, inventaire, réplication</td>
+          <td>Vérification zéro-crash modal prix, stocks multi-magasins</td>
+        </tr>
+        <tr>
+          <td><strong style="color: #166534;">Caissier(e)</strong></td>
+          <td>Caisse POS, Facturation, Clients</td>
+          <td>Vente comptoir, acomptes, remises, impression ticket avec conversion lettres</td>
+          <td>Alerte blocage vente sous prix plancher (minPrice)</td>
+        </tr>
+        <tr>
+          <td><strong style="color: #9a3412;">Magasinier</strong></td>
+          <td>Panel Livraisons, Mouvements</td>
+          <td>Déstockage physique, validation sorties, livraisons partielles</td>
+          <td>Synchronisation exacte du stock physique vs théorique</td>
+        </tr>
+        <tr>
+          <td><strong style="color: #475569;">Comptable</strong></td>
+          <td>Rapports Financiers, Versements</td>
+          <td>Contrôle clôtures de caisse, suivi des créances clients, écarts espèces</td>
+          <td>Équilibre journalier : Entrées = Sorties + Solde</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- SÉRIE 1 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 1</span>
+          <span class="series-title-text">Authentification, Rôles & Sélecteur Multi-Magasins</span>
+        </div>
+        <span class="series-role role-admin">Tous rôles</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">1.1 — Connexion sélective selon le rôle métier</div>
+            <div class="test-desc">Se connecter successivement avec les profils Admin, Manager, Caissier et Magasinier.</div>
+            <div class="test-expected">Résultat attendu : Redirection automatique vers l'interface dédiée du rôle sans permission non autorisée.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">1.2 — Bascule dynamique entre magasins (Switch Store)</div>
+            <div class="test-desc">Cliquer sur le menu de sélection de point de vente en haut de la barre latérale (ex: Mokolo &rarr; Centre).</div>
+            <div class="test-expected">Résultat attendu : Actualisation instantanée des stocks et catalogue du magasin sélectionné sans rechargement.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">1.3 — Bascule Thème Sombre / Clair (Dark Mode)</div>
+            <div class="test-desc">Activer le bouton d'ampoule en bas du menu latéral gauche.</div>
+            <div class="test-expected">Résultat attendu : Contraste optimal et absence d'éléments illisibles en dark mode.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 2 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 2</span>
+          <span class="series-title-text">Catalogue & Fiches Articles Individuelles</span>
+        </div>
+        <span class="series-role role-manager">Manager / Direction</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">2.1 — Création d'un article avec propagation automatique</div>
+            <div class="test-desc">Cliquer sur « + Nouveau produit », saisir réf, désignation, coût, prix vente, minPrice, catégorie, photo.</div>
+            <div class="test-expected">Résultat attendu : Article créé dans le magasin actif avec son stock, et cloné dans les autres magasins avec stock = 0.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">2.2 — Modification unitaire avec répercussion globale</div>
+            <div class="test-desc">Modifier le prix d'un produit en cochant l'option « Appliquer à tous les magasins ».</div>
+            <div class="test-expected">Résultat attendu : Le tarif se met à jour sur toutes les boutiques de la même entreprise.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">2.3 — Recherche temps réel & Visionneuse d'image</div>
+            <div class="test-desc">Filtrer par catégorie, chercher par texte, cliquer sur la photo pour ouvrir la modale plein écran.</div>
+            <div class="test-expected">Résultat attendu : Filtrage instantané et affichage haute résolution de l'image.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ==================== PAGE 2 ==================== -->
+  <div class="page">
+    <!-- SÉRIE 3 -->
+    <div class="series-block" style="border: 2px solid #0f766e;">
+      <div class="series-header" style="background: #f0fdfa;">
+        <div>
+          <span class="series-num" style="background: #0f766e;">SÉRIE 3</span>
+          <span class="series-title-text" style="color: #0f766e;">Changement Groupé des Prix (Correctif Crash Écran Blanc)</span>
+        </div>
+        <span class="series-role role-manager" style="background: #ccfbf1; color: #0f766e;">PRIORITAIRE</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">3.1 — Ouverture de la modale sans écran blanc</div>
+            <div class="test-desc">Dans Gestion des Produits / Catalogue, cliquer sur le bouton ambre « Changement groupé des prix ».</div>
+            <div class="test-expected">Résultat attendu : La modale s'affiche immédiatement en superposition, aucun gel ni page blanche.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">3.2 — Sélection multi-magasins cibles (Étape 1)</div>
+            <div class="test-desc">Cliquer sur « Sélectionner tous les magasins », puis décocher manuellement un magasin.</div>
+            <div class="test-expected">Résultat attendu : Le compteur en pied de modale (X articles &times; Y magasins = Z fiches) s'actualise fidèlement.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">3.3 — Périmètre : Par Catégorie vs Sélection Manuelle (Étape 2)</div>
+            <div class="test-desc">Tester le mode A (choix d'une gamme de carreaux) puis basculer en mode B (cocher 3 articles précis).</div>
+            <div class="test-expected">Résultat attendu : La liste d'échantillons d'aperçu se cale exactement sur la sélection.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">3.4 — Calcul du Coût d'achat & Prix de vente (Étape 3)</div>
+            <div class="test-desc">Cocher Coût (+5%), cocher Prix de vente (Marge 20% sur coût ou +10% en pourcentage).</div>
+            <div class="test-expected">Résultat attendu : Dans l'aperçu Étape 4, affichage de l'ancien prix barré, du nouveau prix et de la marge en vert.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">3.5 — Exécution par lot et enregistrement en base</div>
+            <div class="test-desc">Cliquer sur « Appliquer les prix », valider la popin de confirmation.</div>
+            <div class="test-expected">Résultat attendu : Notification de succès, fermeture propre du modal et prix actualisés dans le catalogue.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 4 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 4</span>
+          <span class="series-title-text">Import Excel & Réplication de Magasin Source</span>
+        </div>
+        <span class="series-role role-manager">Manager / Direction</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">4.1 — Importation de masse via classeur Excel (.xlsx)</div>
+            <div class="test-desc">Cliquer sur « Importer Excel » et soumettre un fichier de 50+ articles.</div>
+            <div class="test-expected">Résultat attendu : Modale de prévisualisation des lignes valides / erreurs et injection sans doublon.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">4.2 — Réplication intégrale d'un magasin vers tout le réseau</div>
+            <div class="test-desc">Utiliser le bouton « Répliquer Mokolo (Stock 0) ».</div>
+            <div class="test-expected">Résultat attendu : Tout le catalogue de Mokolo est disponible dans les autres magasins avec stock = 0.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 5 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 5</span>
+          <span class="series-title-text">Caisse & POS (Ventes, Encaissements & Facturation)</span>
+        </div>
+        <span class="series-role role-cashier">Caissier(e)</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">5.1 — Constitution du panier & Contrôle de disponibilité</div>
+            <div class="test-desc">Ajouter plusieurs articles, ajuster quantités (+ / -), tenter d'ajouter une quantité > stock physique.</div>
+            <div class="test-expected">Résultat attendu : Blocage ou alerte claire en cas de dépassement de stock disponible.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">5.2 — Fiche client & Règlement mixte (Espèces, MOMO, Acompte)</div>
+            <div class="test-desc">Assigner un client, enregistrer un acompte de 50%, le solde restant est affecté en dette client.</div>
+            <div class="test-expected">Résultat attendu : Génération de facture avec mention « Solde restant dû » et fiche client débitée.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">5.3 — Impression Facture & Conversion en toutes lettres</div>
+            <div class="test-desc">Cliquer sur Imprimer la facture générée.</div>
+            <div class="test-expected">Résultat attendu : En-tête personnalisé de la société, montant converti automatiquement en toutes lettres.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 6 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 6</span>
+          <span class="series-title-text">Surveillance du Prix Minimum & Sécurité des Marges</span>
+        </div>
+        <span class="series-role role-admin">CEO / Manager / Caissier</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">6.1 — Détection d'un prix unitaire inférieur au prix plancher</div>
+            <div class="test-desc">En caisse, modifier le prix d'une ligne pour le passer sous le minPrice défini dans l'article.</div>
+            <div class="test-expected">Résultat attendu : Indicateur visuel rouge immédiat sur la ligne de caisse.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">6.2 — Journalisation d'alerte sur le tableau de bord Direction</div>
+            <div class="test-desc">Finaliser la vente sous le prix minimum et ouvrir le composant BelowMinPriceSurveillance.</div>
+            <div class="test-expected">Résultat attendu : La vente est auditée avec nom du caissier, manque à gagner et heure précise.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ==================== PAGE 3 ==================== -->
+  <div class="page">
+    <!-- SÉRIE 7 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 7</span>
+          <span class="series-title-text">Gestion Financière de Caisse (Dépenses, Versements & Clôture)</span>
+        </div>
+        <span class="series-role role-cashier">Caissier / Comptable</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">7.1 — Initialisation du fond de caisse journalier</div>
+            <div class="test-desc">Saisir le fond de caisse à l'ouverture (ex: 50 000 FCFA).</div>
+            <div class="test-expected">Résultat attendu : Le solde de départ est verrouillé et pris en compte dans le solde théorique.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">7.2 — Enregistrement d'une sortie de caisse (Dépense) & Versement</div>
+            <div class="test-desc">Déclarer une dépense (ex: transport 5 000 FCFA) et un versement direction de 100 000 FCFA.</div>
+            <div class="test-expected">Résultat attendu : Déduction immédiate du solde d'espèces affiché sans impacter le chiffre d'affaires.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">7.3 — Clôture de fin de journée avec calcul d'écart</div>
+            <div class="test-desc">Effectuer le comptage physique réel des billets et pièces en fin de service.</div>
+            <div class="test-expected">Résultat attendu : Calcul automatique écart = Comptage - Théorique (Excédent / Manquant) et archivage.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 8 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 8</span>
+          <span class="series-title-text">Mouvements de Stock, Transferts & Inventaire Physique</span>
+        </div>
+        <span class="series-role role-store">Manager / Magasinier</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">8.1 — Réception Fournisseur (Entrée de stock)</div>
+            <div class="test-desc">Saisir une entrée avec N&deg; de bon de livraison, fournisseur et quantités reçues.</div>
+            <div class="test-expected">Résultat attendu : Incrémentation immédiate du stock physique et création d'une fiche traçable.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">8.2 — Transfert Inter-Magasins (Émission & Réception)</div>
+            <div class="test-desc">Initier un transfert de Magasin A vers B. Ouvrir la session de B et réceptionner.</div>
+            <div class="test-expected">Résultat attendu : Statut « En transit », déduction en A, incrémentation en B lors de la réception.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">8.3 — Campagne d'inventaire physique & Valorisation des écarts</div>
+            <div class="test-desc">Saisir les comptages réels terrain et valider la réconciliation.</div>
+            <div class="test-expected">Résultat attendu : Ajustement des stocks avec affichage de la valeur financière des pertes / surplus.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 9 -->
+    <div class="series-block">
+      <div class="series-header">
+        <div>
+          <span class="series-num">SÉRIE 9</span>
+          <span class="series-title-text">Gestion des Casses, Avaries & Reconditionnements</span>
+        </div>
+        <span class="series-role role-store">Magasinier / Manager</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">9.1 — Déclaration de casse & Déclassement matière</div>
+            <div class="test-desc">Déclarer 10 carreaux cassés (motif: manutention/transport).</div>
+            <div class="test-expected">Résultat attendu : Déduction du stock vendable standard et ajout dans « Cartons Cassés ».</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">9.2 — Reconditionnement en lot soldé / bradé</div>
+            <div class="test-desc">Créer un lot reconditionné à prix réduit à partir des pièces récupérées.</div>
+            <div class="test-expected">Résultat attendu : Nouvel article disponible en caisse avec étiquette spécifique.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SÉRIE 10 -->
+    <div class="series-block" style="border: 2px solid #0f766e;">
+      <div class="series-header" style="background: #f0fdfa;">
+        <div>
+          <span class="series-num" style="background: #0f766e;">SÉRIE 10</span>
+          <span class="series-title-text" style="color: #0f766e;">Livraisons Complètes & Fractionnées (Déstockage Partiel)</span>
+        </div>
+        <span class="series-role role-store" style="background: #ccfbf1; color: #0f766e;">FLUX CRITIQUE</span>
+      </div>
+      <ul class="test-list">
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">10.1 — Vente avec livraison différée au magasin</div>
+            <div class="test-desc">Facturer 100 cartons de carreaux avec option de retrait différé.</div>
+            <div class="test-expected">Résultat attendu : La commande apparaît dans DeliveriesPanel avec le statut « En attente » (pending).</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">10.2 — Retrait partiel : Livraison de 40 cartons sur 100</div>
+            <div class="test-desc">Le client retire 40 unités. Le magasinier saisit « Livrer 40 » et valide.</div>
+            <div class="test-expected">Résultat attendu : Stock physique réduit de 40, statut &rarr; « Partiellement livré » (partially_delivered), reste 60.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+        <li class="test-item">
+          <div class="checkbox-box"></div>
+          <div class="test-content">
+            <div class="test-title">10.3 — Livraison du solde (60 unités restantes) & Clôture</div>
+            <div class="test-desc">Le client retire les 60 derniers cartons. Le magasinier valide le solde.</div>
+            <div class="test-expected">Résultat attendu : Statut final &rarr; « Livré » (delivered) et sortie de la file d'attente active.</div>
+          </div>
+          <div class="status-col"><span class="status-placeholder">OK / KO</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- SIGNATURES & VALIDATION -->
+    <div class="sign-section">
+      <div class="section-title">
+        <span>Procès-Verbal de Validation & Recette Finale</span>
+      </div>
+      <div class="sign-grid">
+        <div class="sign-box">
+          <div class="sign-label">Le Responsable Magasin / Testeur :</div>
+          <div class="sign-sub">Nom, Date & Signature</div>
+        </div>
+        <div class="sign-box">
+          <div class="sign-label">Le Manager / Chef de Projet :</div>
+          <div class="sign-sub">Nom, Date & Signature</div>
+        </div>
+        <div class="sign-box">
+          <div class="sign-label">La Direction Générale (CEO) :</div>
+          <div class="sign-sub">Validation pour mise en production</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>
